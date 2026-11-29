@@ -95,33 +95,53 @@ Both documented builds should return `1` for `dispatcher`. A `0` means the runni
 
 ## Test with Python
 
+On Windows, Conda Python’s standard-library `sqlite3` module normally loads `Library\bin\sqlite3.dll` from the environment. A fresh Python process can use the template’s DLL without rebuilding Python, provided the MSVC target matches the interpreter’s architecture and the SQLite build preserves the binary interface expected by Python’s `_sqlite3` module. The upstream [MSVC guide to custom SQLite in Conda Python](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/MSVC/README.md#use-and-test-custom-sqlite-from-conda-python) covers runtime compatibility and dependencies.
+
+On Linux, the corresponding runtime is `lib/libsqlite3.so.0` under the Conda prefix. The upstream [GCC workflow](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/GCC/README.md#use-the-build-from-conda-python) uses a [Bash wrapper](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/GCC/sqlite_build_conda.sh) to install and verify SQLite in its own `out/conda` environment by default. Its shipped presets do not build Alphabet or CTD; this template supplies Windows build hooks.
+
 ### Select the SQLite DLL used by pytest
 
-The fixtures import Python’s `sqlite3` module before loading the CFFI wrapper. Copying a DLL beside the wrapper does not replace the one Python has already loaded. Run the [DLL path helper](tool/sqlite3_dll_path.py) with the interpreter you will use for pytest:
+If your interpreter already uses the desired template build, skip to the [SQL checks](#run-sql-tests-with-the-active-python). The fixtures import `sqlite3` before the CFFI wrapper, so placing a DLL beside the wrapper cannot replace the one Python has already loaded. Run the [DLL path helper](tool/sqlite3_dll_path.py) with the interpreter you will use for pytest:
 
 ```cmd
 python tool\sqlite3_dll_path.py
 ```
 
-Use the path the helper reports. If it finds no separately loaded `sqlite3.dll`, this replacement method does not apply. In a dedicated test environment, close processes using the DLL and back up the original. When the reported path is `%CONDA_PREFIX%\Library\bin\sqlite3.dll`, replace it with the architecture-matched build:
+Use the path the helper reports. If it finds no separately loaded `sqlite3.dll`, this method does not apply. Use the commands below only if the path is `%CONDA_PREFIX%\Library\bin\sqlite3.dll` in your dedicated test environment. Close processes using it and rename the original to an unused backup name so the copy does not overwrite a file that may be hard-linked to Conda’s package cache:
 
 ```cmd
-copy /y "out\bin\sqlite3.dll" "%CONDA_PREFIX%\Library\bin\sqlite3.dll"
+ren "%CONDA_PREFIX%\Library\bin\sqlite3.dll" sqlite3.dll.before-alphabet && copy "out\bin\sqlite3.dll" "%CONDA_PREFIX%\Library\bin\sqlite3.dll"
 ```
 
-A fresh Python process in that environment loads the replacement when it imports `sqlite3`. For either test configuration above, **copy only `sqlite3.dll`**. The preset disables ZLIB; the full-suite build links it statically by default, so the `zlib1.dll` collected in `out\bin` is not required by `sqlite3.dll`. Both recipes disable ICU. If you deliberately enable ICU and use the same Conda environment that supplied it for the build, its matching ICU DLLs are already in `%CONDA_PREFIX%\Library\bin`.
+For [either template build](#choose-a-test-build), **copy only `sqlite3.dll`**. Both disable ICU. The preset disables ZLIB, and the full-suite configuration links it statically by default, so Python does not need the collected `zlib1.dll`. For a different configuration, place any missing runtime DLLs beside `sqlite3.dll`. If you enable ICU and use the Conda environment that supplied it, the matching ICU DLLs are already there.
 
 ### Run SQL tests with the active Python
 
-If the active Python already uses the SQL-enabled SQLite build, run the following commands from the repository root. After replacing the DLL, start a fresh Python process. The SQL tests need only pytest and the interpreter’s standard `sqlite3` module. Their fixture opens an in-memory connection, so the tests exercise the same automatic registration an application receives.
+Start `python` in the target environment and check the dispatcher and Alphabet separately. A successful check in `out\bin\sqlite3.exe` or a matching `sqlite3.sqlite_version` does not tell you which build Python loaded.
 
-```cmd
-python -c "import sqlite3; db=sqlite3.connect(':memory:'); print(db.execute('SELECT alpha_string(?, ?, ?)', ('en', 0, 3)).fetchone()[0])"
-python -m pytest alphabet/tests/test_registration.py
-python -m pytest alphabet/tests/test_virtual_tables.py
+```python
+import sqlite3
+from contextlib import closing
+
+with closing(sqlite3.connect(":memory:")) as db:
+    print(db.execute("SELECT sqlite_compileoption_used('EXTRA_AUTOEXT')").fetchone()[0])
+    row = db.execute("""
+        SELECT alpha_string(?, 0, 3),
+               (SELECT count(*) FROM letters(?)),
+               (SELECT count(*) FROM digits(?))
+    """, ("en", "ru", 16)).fetchone()
+    print(row)
 ```
 
-The first command prints `ABC`. The registration tests check scalar arities 1, 2 and 3. The virtual-table tests run all four documented queries and check hidden arguments, Unicode rows and independent scans. You can run them before building the CFFI wrapper. [Virtual-table SQL examples](#read-only-virtual-tables)
+Both documented builds should print `1` and `('ABC', 66, 16)`. The `1` confirms the dispatcher option, not Alphabet registration. The tuple shows that the scalar and both tables work on this connection without `load_extension()`: `letters('ru')` returns 33 uppercase and 33 lowercase letters, and `digits(16)` returns 16 digits.
+
+From the repository root, run the existing SQL tests with the same interpreter. They need pytest but not the CFFI wrapper; their [fixtures](alphabet/tests/conftest.py) open and close the in-memory connections.
+
+```cmd
+python -m pytest alphabet/tests/test_registration.py alphabet/tests/test_alpha_string_sql.py alphabet/tests/test_virtual_tables.py
+```
+
+These tests cover scalar arities 1, 2 and 3, argument handling and [virtual-table behavior](#read-only-virtual-tables), including hidden arguments, Unicode rows and independent scans. CTD has no SQL interface; test it and Alphabet’s exported C helpers through CFFI below.
 
 ### Compile the CFFI wrapper and run pytest
 
