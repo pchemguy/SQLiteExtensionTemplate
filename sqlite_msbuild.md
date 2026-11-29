@@ -125,7 +125,7 @@ The patcher adapts recognized loadable initializers for core use, preserves prev
 | [sqlite_ext_alphabet.bat](sqlite_ext_alphabet.bat) | Adds `alphabet.c` and `SQLITE_ENABLE_ALPHABET`. The patcher adds `sqlite3AlphabetInit` to the dispatcher. | Defines `ALPHABET_TEST` and `ALPHABET_BUILD_LIB` to export the `ab_*` helpers. |
 | [sqlite_ext_ctd.bat](sqlite_ext_ctd.bat) | Adds `ctd.c`, a standalone C API fixture. It has no SQLite initializer. The patcher's message about a missing initialization function is expected for this file. | Defines `CTD_TEST` and `CTD_BUILD_LIB` to export the `ctd_*` interface. |
 
-The stock stage adds `misc_ext_init.c` to `EXTRA_SRC` and sets `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit`. SQLite then calls the generated dispatcher on each new connection. Alphabet registers its scalar function and both eponymous-only virtual tables there. The template preset skips this stage, so a call to `alpha_string()` returns the error `no such function: alpha_string` even though the DLL exports the alphabet and CTD test APIs.
+With `SQLITE_EXTRA=1`, the stock stage adds `misc_ext_init.c` to `EXTRA_SRC` and sets `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit`. With the template preset (`SQLITE_EXTRA=0`, `USE_EXTRAS=1`), the harness makes those same additions after running the project hooks. SQLite calls the generated dispatcher on each new connection. With Alphabet enabled, its initializer registers `alpha_string()`, `letters` and `digits`.
 
 ### Building local source edits
 
@@ -152,14 +152,15 @@ The harness starts a new `sqlite3.def` with `EXPORTS`. It filters `dumpbin /link
 
 Collection first deletes existing files in `out\bin`. It leaves the include and library directories in place and copies available build products. Most build stages propagate errors, but the collector returns success even when a copy fails or a named target produces only a subset. Check the actual files needed by the consumer.
 
-To check the preset, look for one exported symbol from each project module and query the SQL function list. Run `dumpbin` in an active MSVC shell.
+To verify either test build, check the C exports, the dispatcher option and Alphabet’s registered arities. Run these commands in an active MSVC shell.
 
 ```cmd
 dumpbin /exports out\bin\sqlite3.dll | findstr /i /c:"ab_utf8_length" /c:"ctd_version"
+out\bin\sqlite3.exe ":memory:" "SELECT sqlite_compileoption_used('EXTRA_AUTOEXT') AS dispatcher;"
 out\bin\sqlite3.exe ":memory:" "SELECT narg FROM pragma_function_list WHERE name='alpha_string' ORDER BY narg;"
 ```
 
-Both test builds should list `ab_utf8_length` and `ctd_version`. The SQL query returns zero rows with the preset and three rows (`1`, `2`, `3`) with the full-suite configuration. For Python tests, check which SQLite DLL the interpreter loads. [Python test procedure](README.md#test-with-python)
+Both test builds should list `ab_utf8_length` and `ctd_version`. The dispatcher probe should return `1`. A `0` means the executable’s SQLite build omitted `SQLITE_EXTRA_AUTOEXT`. The arity query should return three rows (`1`, `2`, `3`), confirming that Alphabet registered its scalar function on the connection. For Python tests, run the same probe through the interpreter’s `sqlite3` connection to check the library Python loaded. [Python test procedure](README.md#test-with-python)
 
 ## Diagnostics and rebuilding
 
