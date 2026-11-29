@@ -50,7 +50,7 @@ The bootstrap creates `pyenv\Anaconda` and reuses it when its `python.exe` exist
 
 ### Choose a test build
 
-Choose **one** of the two configurations below for this checkout. Both export the Alphabet and CTD C APIs. The full-suite configuration also registers Alphabet’s SQL function and virtual tables.
+Choose **one** of the two configurations below for this checkout. Both export the Alphabet and CTD C APIs and register Alphabet’s SQL function and virtual tables.
 
 **Building local changes.** The project hooks fetch missing C sources and headers from this repository’s `main` branch, then reuse the files in `out\cache\SQLiteExtensionTemplate\src`. For local edits or a checkout at a different revision, seed the cache from that checkout before compiling. When rebuilding edited sources within the **same configuration**, start with a fresh `out\build` so NMAKE regenerates the amalgamation. [Commands for local source edits](sqlite_msbuild.md#building-local-source-edits)
 
@@ -72,13 +72,9 @@ cmd /d /c sqlite_msbuild.bat
 - The [Alphabet hook](sqlite_ext_alphabet.bat) skips the component when `SQLITE_ENABLE_ALPHABET=0`. Otherwise it adds `-DSQLITE_ENABLE_ALPHABET`, the compile definition that guards the dispatcher’s call to `sqlite3AlphabetInit(db)`.
 - There is no `SQLITE_ENABLE_CTD` switch. The [CTD hook](sqlite_ext_ctd.bat) adds `ctd.c` whenever project hooks run. CTD has no SQLite initializer for the dispatcher to call.
 
-`USE_TEST=1` enables the C exports of the included components; it does not register SQL functions. To check SQL registration in this build, run the following query in its shell. It returns `ABC`:
+`USE_TEST=1` enables the C test exports of the included components.
 
-```cmd
-out\bin\sqlite3.exe ":memory:" "SELECT alpha_string('en', 0, 3);"
-```
-
-#### C API tests only: template preset
+#### Template preset
 
 Run the [single preset](sqlite_msbuild_extra.bat) in a child CMD to keep its settings local. It enables the project hooks and C test exports with ICU, ZLIB and the stock stage disabled.
 
@@ -86,7 +82,16 @@ Run the [single preset](sqlite_msbuild_extra.bat) in a child CMD to keep its set
 cmd /d /c sqlite_msbuild_extra.bat
 ```
 
-With this preset, `no such function: alpha_string` is expected. Select the DLL used by Python and compile the wrapper as described below, but skip the SQL registration checks.
+### Verify dispatcher integration
+
+Start `out\bin\sqlite3.exe ":memory:"` from the repository root and enter these queries.
+
+```sql
+SELECT sqlite_compileoption_used('EXTRA_AUTOEXT') AS dispatcher;
+SELECT alpha_string('en', 0, 3);
+```
+
+Both documented builds should return `1` for `dispatcher`. A `0` means the running SQLite was compiled without the dispatcher option. The second query checks Alphabet’s registration on this connection and should return `ABC`.
 
 ## Test with Python
 
@@ -129,7 +134,7 @@ python alphabet\src\alphabet\build_wrapper.py
 
 The builder discovers each `src\*_api.h` with its matching `.c` and `.h`. In CFFI’s out-of-line API mode, the builder reads the catalogue for `ffi.cdef()` and the C compiler checks the generated wrapper against the staged component headers. The builder compiles a single **`_cffi_wrapper`** with `<NAME>_TEST` and `<NAME>_USE_LIB` and links it against the import libraries in `out\lib\import`; the C implementation stays in `sqlite3.dll`. It writes the wrapper under `alphabet\src\alphabet` and copies the contents of `out\bin` beside it. The pytest fixtures import that prebuilt module and expose its `ffi` and `lib` objects. [Wrapper builder](alphabet/src/alphabet/build_wrapper.py) · [Fixtures](alphabet/tests/conftest.py)
 
-With the template’s preset, run the C API tests for both modules.
+To run the C API tests for both modules, use the following subset.
 
 ```cmd
 python -m pytest ^
@@ -141,7 +146,7 @@ python -m pytest ^
   alphabet\tests\test_strings_structures_and_ownership.py
 ```
 
-With the SQL-enabled test build, run the entire suite.
+With either documented test build, run the entire suite.
 
 ```cmd
 python -m pytest alphabet\tests
@@ -251,7 +256,7 @@ static int alphabetInit(sqlite3 *db) {
 }
 ```
 
-The two entry points in the same source file share that routine. In the integrated build with stock extensions enabled, the dispatcher calls `sqlite3AlphabetInit(db)` when SQLite opens a database connection. A standalone loadable build exports `sqlite3_alphabet_init`, which first initializes the SQLite API dispatch table from `pApi`. The Windows harness builds the integrated form.
+The two entry points in the same source file share that routine. In both documented builds, the dispatcher calls `sqlite3AlphabetInit(db)` when SQLite opens a database connection. A standalone loadable build exports `sqlite3_alphabet_init`, which first initializes the SQLite API dispatch table from `pApi`. The Windows harness builds the integrated form.
 
 ```c
 #ifdef SQLITE_CORE
@@ -319,7 +324,7 @@ The [CTD API catalogue](src/ctd_api.h) documents these contracts. The [fixtures]
 
 1. **Define the C contract.** For each component the wrapper should expose, provide `src\<name>.c`, `src\<name>.h` and `src\<name>_api.h`. The [wrapper builder](alphabet/src/alphabet/build_wrapper.py) scans every `*_api.h` and checks that the matching linkage header contains `<NAME>_TEST` and defines `<NAME>_TEST_API`. Keep compiler-only includes and linkage logic in `<name>.h`. The catalogue supplies the declarations for `ffi.cdef()`; document pointer direction, valid ranges, length units, ownership, lifetime and failure behavior there.
 2. **Stage your own sources.** Add a `sqlite_ext_<name>.bat` hook beside `sqlite_msbuild.bat`; `USE_EXTRAS=1` runs the project hooks. When copying the [Alphabet hook](sqlite_ext_alphabet.bat), change `URL_PREFIX`, the filenames and the cache path to use your own repository and intended revision. Stage the sources and headers in `tsrc`, run the patcher and bundler on the staged C file, and append it to `EXTRA_SRC`. When `USE_TEST=1`, add `-D<NAME>_TEST` and `-D<NAME>_BUILD_LIB` to `OPT_XTRA`.
-3. **Register SQL features separately from compiling them.** For a SQL extension, provide an initializer the [patcher](tool/patch_sqlite_misc_autoext.tcl) recognizes, such as `sqlite3AlphabetInit`. Enable the matching dispatcher guard (for Alphabet, `SQLITE_ENABLE_ALPHABET`) in the hook and build with `SQLITE_EXTRA=1` to include the dispatcher. Adding a C file to `EXTRA_SRC` alone does not register a SQL function. A plain C module like [CTD](sqlite_ext_ctd.bat) needs neither a SQLite initializer nor a dispatcher guard.
+3. **Register SQL features separately from compiling them.** For a SQL extension, provide an initializer the [patcher](tool/patch_sqlite_misc_autoext.tcl) recognizes, such as `sqlite3AlphabetInit`. Enable the matching dispatcher guard (for Alphabet, `SQLITE_ENABLE_ALPHABET`) in the hook. The harness includes the dispatcher for project hooks with either setting of `SQLITE_EXTRA`. Adding a C file to `EXTRA_SRC` alone does not register a SQL function. A plain C module like [CTD](sqlite_ext_ctd.bat) needs neither a SQLite initializer nor a dispatcher guard.
 4. **Verify the result.** Rebuild SQLite, check the [DLL exports](sqlite_msbuild.md#exports-and-packaged-files) and, for a SQL extension, check registration on a new connection. Stage the matching headers, compile the wrapper, then test the C contract and the SQL behavior through their respective interfaces.
 
 ## Repository guide
