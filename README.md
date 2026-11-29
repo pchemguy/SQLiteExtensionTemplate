@@ -15,7 +15,7 @@ This template integrates **Alphabet**, a minimal demo extension written in C, in
 
 The Windows build harness compiles both components into the SQLite amalgamation (`sqlite3.c`). They expose different interfaces:
 
-- [**Alphabet**](src/alphabet.c) provides the scalar SQL function `alpha_string()` and a [C API](src/alphabet_api.h) for UTF-8 traversal and alphabet selection. In the SQL-enabled build, Alphabet is a built-in auto-extension: its initializer registers `alpha_string()` on each new connection without loading a separate extension DLL. Python’s `sqlite3` exercises SQL registration, argument handling, results and errors; a compiled CFFI API-mode wrapper calls the helpers exported by the test build.
+- [**Alphabet**](src/alphabet.c) provides the scalar SQL function `alpha_string()`, the read-only virtual tables `letters` and `digits`, and a [C API](src/alphabet_api.h) for UTF-8 traversal and alphabet selection. In the SQL-enabled build, Alphabet’s built-in auto-extension registers the function and both tables on each new connection without loading a separate extension DLL. Python’s `sqlite3` exercises SQL registration, argument handling, results and errors. A compiled CFFI API-mode wrapper calls the helpers exported by the test build.
 - [**CTD**](src/ctd_api.h) is a standalone C module from [CFFI_Pytest_C_Testing](https://github.com/pchemguy/CFFI_Pytest_C_Testing). It implements only a C API: it calls no SQLite routines and has no SQL functions or SQLite initializer. Its examples demonstrate how to test pointers, buffers, structures, callbacks, ownership and failure behavior from Python with CFFI and pytest.
 
 The template is intended for small or medium SQLite extensions with C logic worth testing independently of SQL. It supplies the Alphabet and CTD build hooks and one C API test preset. The primary source for the Windows build harness is [SQLite-ICU-MinGW’s Current/MSVC README](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/MSVC/README.md). The [SQLite MSVC build field note](https://github.com/pchemguy/Field-Notes/tree/main/notes/11-sqlite-msvc-build) explains how the harness integrates loadable extensions into the amalgamation and registers them automatically on each new connection.
@@ -50,7 +50,7 @@ The bootstrap creates `pyenv\Anaconda` and reuses it when its `python.exe` exist
 
 ### Choose a test build
 
-Choose **one** of the two configurations below for this checkout. Both export the Alphabet and CTD C APIs; only the full-suite configuration registers `alpha_string()`.
+Choose **one** of the two configurations below for this checkout. Both export the Alphabet and CTD C APIs. The full-suite configuration also registers Alphabet’s SQL function and virtual tables.
 
 **Building local changes.** The project hooks fetch missing C sources and headers from this repository’s `main` branch, then reuse the files in `out\cache\SQLiteExtensionTemplate\src`. For local edits or a checkout at a different revision, seed the cache from that checkout before compiling. When rebuilding edited sources within the **same configuration**, start with a fresh `out\build` so NMAKE regenerates the amalgamation. [Commands for local source edits](sqlite_msbuild.md#building-local-source-edits)
 
@@ -106,16 +106,17 @@ copy /y "out\bin\sqlite3.dll" "%CONDA_PREFIX%\Library\bin\sqlite3.dll"
 
 A fresh Python process in that environment loads the replacement when it imports `sqlite3`. For either test configuration above, **copy only `sqlite3.dll`**. The preset disables ZLIB; the full-suite build links it statically by default, so the `zlib1.dll` collected in `out\bin` is not required by `sqlite3.dll`. Both recipes disable ICU. If you deliberately enable ICU and use the same Conda environment that supplied it for the build, its matching ICU DLLs are already in `%CONDA_PREFIX%\Library\bin`.
 
-### Check SQL registration (full-suite build only)
+### Run SQL tests with the active Python
 
-Start a fresh Python process after replacing the DLL. Before compiling the wrapper, check that Python’s `sqlite3` can call `alpha_string()` and that SQLite registered all three arities:
+If the active Python already uses the SQL-enabled SQLite build, run the following commands from the repository root. After replacing the DLL, start a fresh Python process. The SQL tests need only pytest and the interpreter’s standard `sqlite3` module. Their fixture opens an in-memory connection, so the tests exercise the same automatic registration an application receives.
 
 ```cmd
 python -c "import sqlite3; db=sqlite3.connect(':memory:'); print(db.execute('SELECT alpha_string(?, ?, ?)', ('en', 0, 3)).fetchone()[0])"
-python -m pytest alphabet\tests\test_registration.py
+python -m pytest alphabet/tests/test_registration.py
+python -m pytest alphabet/tests/test_virtual_tables.py
 ```
 
-The first command prints `ABC`. The registration test checks for arities 1, 2 and 3.
+The first command prints `ABC`. The registration tests check scalar arities 1, 2 and 3. The virtual-table tests run all four documented queries and check hidden arguments, Unicode rows and independent scans. You can run them before building the CFFI wrapper. [Virtual-table SQL examples](#read-only-virtual-tables)
 
 ### Compile the CFFI wrapper and run pytest
 
@@ -150,7 +151,7 @@ python -m pytest alphabet\tests
 
 | Test surface | Examples in this repository |
 | --- | --- |
-| Alphabet SQL registration and behavior | Arity and flags, argument validation, Unicode slicing, NULL propagation, expression indexes, and execution with an untrusted schema. [Registration](alphabet/tests/test_registration.py) · [SQL contract](alphabet/tests/test_alpha_string_sql.py) · [SQL contexts](alphabet/tests/test_sql_context.py) |
+| Alphabet SQL registration and behavior | Arity and flags, argument validation, Unicode slicing, NULL propagation, expression indexes, execution with an untrusted schema, and virtual-table scans with optional arguments. [Registration](alphabet/tests/test_registration.py) · [SQL contract](alphabet/tests/test_alpha_string_sql.py) · [SQL contexts](alphabet/tests/test_sql_context.py) · [Virtual tables](alphabet/tests/test_virtual_tables.py) |
 | Alphabet C API | Function signatures, byte widths, code-point counts, byte offsets, and lifetime of borrowed alphabet strings. [Helper tests](alphabet/tests/test_alphabet_helpers.py) · [Wrapper API tests](alphabet/tests/test_alphabet_wrapper_api.py) |
 | CTD C API | Mutable globals, failure contracts, pointer and buffer capacities, callbacks, structured data and C-owned allocations. [Pointers and buffers](alphabet/tests/test_pointers_arrays_and_bytes.py) · [Ownership](alphabet/tests/test_strings_structures_and_ownership.py) · [CFFI usage](alphabet/tests/test_cffi_usage_patterns.py) |
 
@@ -176,16 +177,41 @@ SELECT alpha_string('Russian', 2, 4);  -- ВГДЕ
 SELECT alpha_string('ru', -2);         -- юя
 ```
 
+### Read-only virtual tables
+
+Each table returns one text symbol per row and accepts one optional argument. Both names are available as soon as the SQL-enabled extension initializes a connection.
+
+```sql
+SELECT * FROM letters;         -- English alphabet
+SELECT * FROM letters('ru');   -- Russian alphabet
+
+SELECT * FROM digits;          -- Decimal digits
+SELECT * FROM digits(16);      -- Hexadecimal digits
+```
+
+| Table | Column returned by `SELECT *` | Hidden argument column | Values |
+| --- | --- | --- | --- |
+| `letters` | `letter` (TEXT) | `language` (TEXT), default `'en'` | The same English and Russian alphabets as `alpha_string()`, including its case-insensitive language aliases. |
+| `digits` | `digit` (TEXT) | `radix` (INTEGER), default `10` | Integer `10` gives `0`–`9`. Integer `16` adds uppercase `A`–`F`. |
+
+Each scan numbers its rows from 1. Use `ORDER BY rowid` to request alphabet or digit order explicitly. An omitted argument selects the default. An explicit SQL NULL produces zero rows. Unsupported values, argument types and excess arguments raise SQL errors.
+
+The tables are *eponymous-only*. The module sets `xCreate` to NULL, so SQL can use each registered name directly. SQLite maps a positional argument to an equality constraint on the hidden column. For example, `FROM digits(16)` is equivalent to `FROM digits WHERE radix = 16`. You can also select a hidden column by name. It returns the supplied argument or the default.
+
+```sql
+SELECT rowid, digit, radix FROM digits(16) WHERE rowid = 11;  -- 11, A, 16
+```
+
 ### Built-in and loadable extension registration
 
-The SQLite-facing code lives in one internal registration routine. The three fixed arities let SQLite reject an unsupported argument count before calling `alphabetStringFunc()`. The first registration error is returned to the caller. [Source](src/alphabet.c)
+The SQLite-facing code lives in one internal registration routine. The three fixed scalar arities let SQLite reject an unsupported argument count before calling `alphabetStringFunc()`. The routine then registers each table name with the shared `sqlite3_module` and returns the first registration error to the caller. [Source](src/alphabet.c)
 
 ```c
 /*
-** Register the extension's SQL functions.
+** Register the extension's SQL function and virtual tables.
 **
-** Three fixed arities are registered so SQLite itself rejects calls with
-** zero arguments or more than three arguments.
+** Three fixed arities let SQLite reject alpha_string() calls with zero
+** arguments or more than three arguments.
 */
 static int alphabetInit(sqlite3 *db) {
     static const int flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS;
@@ -211,6 +237,15 @@ static int alphabetInit(sqlite3 *db) {
             alphabetStringFunc, 0, 0
         );
     }
+
+#ifndef SQLITE_OMIT_VIRTUALTABLE
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_create_module(db, "letters", &alphabetTableModule, 0);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_create_module(db, "digits", &alphabetTableModule, 0);
+    }
+#endif
 
     return rc;
 }

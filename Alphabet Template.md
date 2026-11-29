@@ -14,13 +14,13 @@ A compact SQLite C extension project that demonstrates how to:
 - test the SQL-visible contract through Python's `sqlite3` module and `pytest`;
 - keep generated SQLite sources and build outputs outside the tracked source tree.
 
-The extension currently provides one SQL function:
+The original example implements a scalar SQL function with the following signature.
 
 ```sql
 alpha_string(language [, start [, length]])
 ```
 
-It returns the English Latin or Russian Cyrillic alphabet, optionally sliced by Unicode code-point index.
+It returns the English Latin or Russian Cyrillic alphabet, optionally sliced by Unicode code-point index. Alphabet also exposes the read-only `letters` and `digits` virtual tables. The README documents their SQL interface and the pytest workflow for an active Python with the customized SQLite library. [Virtual tables](README.md#read-only-virtual-tables) · [Run the SQL tests](README.md#run-sql-tests-with-the-active-python)
 
 ---
 
