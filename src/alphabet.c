@@ -4,6 +4,8 @@
 ** SQLite extension providing:
 **
 **   alpha_string(language [, start [, length]])
+**   letters([language])  -- one letter per row, English by default
+**   digits([radix])      -- one digit per row, decimal by default
 **
 ** language:
 **   "en" or "English"  -> Latin alphabet
@@ -27,6 +29,7 @@
 */
 
 #include "alphabet.h"
+#include <string.h>
 
 /*
 ** Return the byte length of the UTF-8 code point beginning at z.
@@ -205,11 +208,204 @@ static void alphabetStringFunc(
 }
 
 
+#ifndef SQLITE_OMIT_VIRTUALTABLE
+
+typedef struct {
+    sqlite3_vtab base;
+    int isDigits;
+} AlphabetTable;
+
+typedef struct {
+    sqlite3_vtab_cursor base;
+    const char *symbol;      /* Current code point in a static UTF-8 string. */
+    sqlite3_int64 rowid;
+    sqlite3_value *argument; /* Owned copy for the hidden column, if supplied. */
+} AlphabetCursor;
+
+static int alphabetTableConnect(
+    sqlite3 *db, void *aux, int argc, const char *const *argv,
+    sqlite3_vtab **out, char **error
+) {
+    /* argv[0] is the registered module name. */
+    int isDigits = sqlite3_stricmp(argv[0], "digits") == 0;
+    const char *schema = isDigits
+        ? "CREATE TABLE x(digit TEXT, radix INTEGER HIDDEN)"
+        : "CREATE TABLE x(letter TEXT, language TEXT HIDDEN)";
+    AlphabetTable *table;
+    int rc;
+    (void)aux;
+    (void)argc;
+    (void)error;
+
+    rc = sqlite3_declare_vtab(db, schema);
+    if (rc != SQLITE_OK) return rc;
+    rc = sqlite3_vtab_config(db, SQLITE_VTAB_INNOCUOUS);
+    if (rc != SQLITE_OK) return rc;
+
+    table = sqlite3_malloc(sizeof(*table));
+    if (!table) return SQLITE_NOMEM;
+    memset(table, 0, sizeof(*table));
+    table->isDigits = isDigits;
+    *out = &table->base;
+    return SQLITE_OK;
+}
+
+static int alphabetTableDisconnect(sqlite3_vtab *table) {
+    sqlite3_free(table);
+    return SQLITE_OK;
+}
+
+/* A supplied argument is an equality constraint on the only hidden column. */
+static int alphabetTableBestIndex(sqlite3_vtab *table, sqlite3_index_info *info) {
+    int i;
+    int hasArgument = 0;
+    info->estimatedRows = ((AlphabetTable *)table)->isDigits ? 16 : 66;
+    info->estimatedCost = (double)info->estimatedRows;
+    for (i = 0; i < info->nConstraint; ++i) {
+        const struct sqlite3_index_constraint *c = &info->aConstraint[i];
+        if (c->iColumn == 1 && c->op == SQLITE_INDEX_CONSTRAINT_EQ) {
+            if (c->usable) {
+                info->aConstraintUsage[i].argvIndex = 1;
+                return SQLITE_OK;
+            }
+            hasArgument = 1;
+        }
+    }
+    /* A correlated argument must be available before this scan starts. */
+    return hasArgument ? SQLITE_CONSTRAINT : SQLITE_OK;
+}
+
+static int alphabetTableOpen(sqlite3_vtab *table, sqlite3_vtab_cursor **out) {
+    AlphabetCursor *cursor = sqlite3_malloc(sizeof(*cursor));
+    (void)table;
+    if (!cursor) return SQLITE_NOMEM;
+    memset(cursor, 0, sizeof(*cursor));
+    *out = &cursor->base;
+    return SQLITE_OK;
+}
+
+static int alphabetTableClose(sqlite3_vtab_cursor *base) {
+    AlphabetCursor *cursor = (AlphabetCursor *)base;
+    sqlite3_value_free(cursor->argument);
+    sqlite3_free(cursor);
+    return SQLITE_OK;
+}
+
+static int alphabetTableError(sqlite3_vtab *table, const char *message) {
+    sqlite3_free(table->zErrMsg);
+    table->zErrMsg = sqlite3_mprintf("%s", message);
+    return table->zErrMsg ? SQLITE_ERROR : SQLITE_NOMEM;
+}
+
+static int alphabetTableFilter(
+    sqlite3_vtab_cursor *base, int idxNum, const char *idxStr,
+    int argc, sqlite3_value **argv
+) {
+    AlphabetCursor *cursor = (AlphabetCursor *)base;
+    AlphabetTable *table = (AlphabetTable *)base->pVtab;
+    int type;
+    (void)idxNum;
+    (void)idxStr;
+
+    sqlite3_value_free(cursor->argument);
+    cursor->argument = 0;
+    cursor->rowid = 1;
+    cursor->symbol = table->isDigits ? "0123456789" : LATIN_UTF8;
+    if (argc == 0) return SQLITE_OK;
+
+    type = sqlite3_value_type(argv[0]);
+    if (type == SQLITE_NULL) {
+        cursor->symbol = "";
+        return SQLITE_OK;
+    }
+    if (table->isDigits) {
+        sqlite3_int64 radix;
+        if (type != SQLITE_INTEGER) {
+            return alphabetTableError(&table->base, "digits() radix must be an integer");
+        }
+        radix = sqlite3_value_int64(argv[0]);
+        if (radix == 16) {
+            cursor->symbol = "0123456789ABCDEF";
+        } else if (radix != 10) {
+            return alphabetTableError(&table->base, "digits() radix must be 10 or 16");
+        }
+    } else {
+        const char *language, *symbols;
+        if (type != SQLITE_TEXT) {
+            return alphabetTableError(&table->base, "letters() language must be text");
+        }
+        language = (const char *)sqlite3_value_text(argv[0]);
+        if (!language) return SQLITE_NOMEM;
+        symbols = ab_alphabet_select(language);
+        if (!symbols || strlen(language) != (size_t)sqlite3_value_bytes(argv[0])) {
+            return alphabetTableError(
+                &table->base, "letters() language must be en, English, ru, or Russian"
+            );
+        }
+        cursor->symbol = symbols;
+    }
+    cursor->argument = sqlite3_value_dup(argv[0]);
+    return cursor->argument ? SQLITE_OK : SQLITE_NOMEM;
+}
+
+static int alphabetTableNext(sqlite3_vtab_cursor *base) {
+    AlphabetCursor *cursor = (AlphabetCursor *)base;
+    cursor->symbol += ab_utf8_byte_count(cursor->symbol);
+    ++cursor->rowid;
+    return SQLITE_OK;
+}
+
+static int alphabetTableEof(sqlite3_vtab_cursor *base) {
+    AlphabetCursor *cursor = (AlphabetCursor *)base;
+    return cursor->symbol[0] == '\0';
+}
+
+static int alphabetTableColumn(
+    sqlite3_vtab_cursor *base, sqlite3_context *ctx, int column
+) {
+    AlphabetCursor *cursor = (AlphabetCursor *)base;
+    if (column == 0) {
+        sqlite3_result_text(
+            ctx, cursor->symbol, ab_utf8_byte_count(cursor->symbol), SQLITE_STATIC
+        );
+    } else if (cursor->argument) {
+        sqlite3_result_value(ctx, cursor->argument);
+    } else if (((AlphabetTable *)base->pVtab)->isDigits) {
+        sqlite3_result_int(ctx, 10);
+    } else {
+        sqlite3_result_text(ctx, "en", 2, SQLITE_STATIC);
+    }
+    return SQLITE_OK;
+}
+
+static int alphabetTableRowid(sqlite3_vtab_cursor *base, sqlite3_int64 *rowid) {
+    *rowid = ((AlphabetCursor *)base)->rowid;
+    return SQLITE_OK;
+}
+
+/* Both names are read-only, eponymous-only tables. */
+static const sqlite3_module alphabetTableModule = {
+    .iVersion = 1,
+    .xCreate = 0,
+    .xConnect = alphabetTableConnect,
+    .xBestIndex = alphabetTableBestIndex,
+    .xDisconnect = alphabetTableDisconnect,
+    .xOpen = alphabetTableOpen,
+    .xClose = alphabetTableClose,
+    .xFilter = alphabetTableFilter,
+    .xNext = alphabetTableNext,
+    .xEof = alphabetTableEof,
+    .xColumn = alphabetTableColumn,
+    .xRowid = alphabetTableRowid
+};
+
+#endif /* SQLITE_OMIT_VIRTUALTABLE */
+
 /*
-** Register the extension's SQL functions.
+** Register the extension's SQL function and virtual tables.
 **
-** Three fixed arities are registered so SQLite itself rejects calls with
-** zero arguments or more than three arguments.
+** Three fixed arities let SQLite reject alpha_string() calls with zero
+** arguments or more than three arguments.
 */
 static int alphabetInit(sqlite3 *db) {
     static const int flags = SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS;
@@ -235,6 +431,15 @@ static int alphabetInit(sqlite3 *db) {
             alphabetStringFunc, 0, 0
         );
     }
+
+#ifndef SQLITE_OMIT_VIRTUALTABLE
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_create_module(db, "letters", &alphabetTableModule, 0);
+    }
+    if (rc == SQLITE_OK) {
+        rc = sqlite3_create_module(db, "digits", &alphabetTableModule, 0);
+    }
+#endif
 
     return rc;
 }

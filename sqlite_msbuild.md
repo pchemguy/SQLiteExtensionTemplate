@@ -44,7 +44,7 @@ Set feature switches to `0` or `1` before calling the main script. Start with a 
 
 ### Build for the full test suite
 
-To run both SQL and C API tests, enable the stock stage that registers `alpha_string()` and the project hooks that export the C APIs. This configuration also enables zlib through `SQLITE_EXTRA=1`. If switching from the preset, move the existing `out\build` aside first so NMAKE regenerates the amalgamation.
+The full-suite build uses the stock stage’s dispatcher to register `alpha_string()`, `letters` and `digits`. The project hooks enable the Alphabet and CTD C API exports when `USE_TEST=1`. This configuration also enables zlib through `SQLITE_EXTRA=1`. If switching from the preset, move the existing `out\build` aside first so NMAKE regenerates the amalgamation.
 
 ```cmd
 set "USE_ICU=0"
@@ -125,7 +125,7 @@ The patcher adapts recognized loadable initializers for core use, preserves prev
 | [sqlite_ext_alphabet.bat](sqlite_ext_alphabet.bat) | Adds `alphabet.c` and `SQLITE_ENABLE_ALPHABET`. The patcher adds `sqlite3AlphabetInit` to the dispatcher. | Defines `ALPHABET_TEST` and `ALPHABET_BUILD_LIB` to export the `ab_*` helpers. |
 | [sqlite_ext_ctd.bat](sqlite_ext_ctd.bat) | Adds `ctd.c`, a standalone C API fixture. It has no SQLite initializer. The patcher's message about a missing initialization function is expected for this file. | Defines `CTD_TEST` and `CTD_BUILD_LIB` to export the `ctd_*` interface. |
 
-The stock stage adds `misc_ext_init.c` to `EXTRA_SRC` and sets `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit`. SQLite then calls the generated dispatcher on each new connection. The template preset skips this stage, so a call to `alpha_string()` returns the error `no such function: alpha_string` even though the DLL exports the alphabet and CTD test APIs.
+The stock stage adds `misc_ext_init.c` to `EXTRA_SRC` and sets `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit`. SQLite then calls the generated dispatcher on each new connection. Alphabet registers its scalar function and both eponymous-only virtual tables there. The template preset skips this stage, so a call to `alpha_string()` returns the error `no such function: alpha_string` even though the DLL exports the alphabet and CTD test APIs.
 
 ### Building local source edits
 
