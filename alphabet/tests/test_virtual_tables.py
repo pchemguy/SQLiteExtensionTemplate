@@ -4,7 +4,7 @@ import sqlite3
 
 import pytest
 
-from support import CYRILLIC, LATIN
+from .support import CYRILLIC, LATIN
 
 
 @pytest.mark.parametrize(

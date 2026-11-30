@@ -131,6 +131,7 @@ combine-as-imports = true
 [tool.pytest.ini_options]
 addopts = "-ra -q"
 testpaths = ["alphabet/tests"]
+pythonpath = ["alphabet/src"]
 
 
 [tool.mypy]

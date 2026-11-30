@@ -172,6 +172,20 @@ With either documented test build, run the entire suite.
 python -m pytest alphabet\tests
 ```
 
+### Run pytest from a staged directory
+
+Running `pytest` without arguments from the repository root uses `pyproject.toml`. Running it from `alphabet\` uses `pytest.ini` there. Both configurations locate the Alphabet package relative to the configuration file. Tests import their sibling helpers (`cffi_types.py` and `support.py`) through the `tests` package, so collection also works with `--import-mode=importlib`.
+
+For a staged SQL run, copy `alphabet\pytest.ini` and the complete `alphabet\tests\` directory. Use the Python environment with the Alphabet SQLite build and select the [SQL test modules](#run-sql-tests-with-the-active-python).
+
+For the full suite, also copy `alphabet\src\alphabet\`, including `__init__.py`, the wrapper built for that Python, and its runtime binaries. The C API fixture checks that Python found the package in this staged directory before importing `alphabet._cffi_wrapper`.
+
+To run the full staged suite from another directory, pass both the configuration and the tests directory.
+
+```cmd
+python -m pytest -c B:\stage\alphabet\pytest.ini B:\stage\alphabet\tests
+```
+
 ### What each test proves
 
 | Test surface | Examples in this repository |
