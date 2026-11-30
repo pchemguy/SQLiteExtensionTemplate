@@ -1,29 +1,30 @@
 from __future__ import annotations
 
 import sqlite3
-import sys
 from collections.abc import Callable, Iterator
 from importlib import import_module
+from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from cffi_types import CffiValue
-
 import pytest
 
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
-SOURCE_ROOT = REPO_ROOT / "src"
-MODULE_ROOT = SOURCE_ROOT / "alphabet"
-
-sys.path[:0] = [str(SOURCE_ROOT), str(MODULE_ROOT)]
+from .cffi_types import CffiValue
 
 
 @pytest.fixture(scope="session")
 def wrapper_module() -> ModuleType:
-    """Import the freshly built CFFI wrapper for the alphabet helpers."""
-    return import_module("_cffi_wrapper")
+    """Load the CFFI wrapper from the same checkout or stage as these tests."""
+    package_dir = Path(__file__).resolve().parents[1] / "src" / "alphabet"
+    package = find_spec("alphabet")
+    if (
+        package is None
+        or package.origin is None
+        or Path(package.origin).resolve().parent != package_dir.resolve()
+    ):
+        pytest.fail(f"C API tests require the local Alphabet package at {package_dir}")
+    return import_module("alphabet._cffi_wrapper")
 
 
 @pytest.fixture
