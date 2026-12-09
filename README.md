@@ -377,7 +377,7 @@ The [CTD API catalogue](src/ctd_api.h) documents these contracts. The [fixtures]
 | Extension | What it demonstrates |
 | --- | --- |
 | [ICUex](https://github.com/pchemguy/SQLiteICUex) | Registers the ICU-backed `UTF_CI` and `UTF_CI_AI` collations and exposes Unicode case folding and normalization through `str_casefold()` and `str_normalize()`. |
-| [InfoSchema](https://github.com/pchemguy/SQLiteInfoSchema) | Exposes SQLite metadata through read-only virtual tables. For example, `SELECT * FROM funcs` lists the SQL functions registered on the current connection. |
+| [InfoSchema](https://github.com/pchemguy/SQLiteInfoSchema) | Exposes connection metadata and objects in `main` through read-only SQL views. For example, `SELECT * FROM information_schema.functions` lists the SQL functions registered on the current connection. |
 | [PackedBlob](https://github.com/pchemguy/SQLitePackedBlob) | `pblob_pack()` encodes a one-dimensional JSON array of numbers as a binary16 or binary32 BLOB; `pblob_unpack()` decodes it to JSON text. |
 | [RegexpMatches](https://github.com/pchemguy/SQLiteRegexpMatches) | Reuses SQLite’s `ext/misc/regexp.c` in the amalgamation. `regexp_matches()` and `regexpi_matches()` return non-overlapping matches as a JSON array. |
 
