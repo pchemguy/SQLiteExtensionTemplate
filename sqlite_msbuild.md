@@ -125,7 +125,7 @@ The patcher adapts recognized loadable initializers for core use, preserves prev
 | [sqlite_ext_alphabet.bat](sqlite_ext_alphabet.bat) | Adds `alphabet.c` and `SQLITE_ENABLE_ALPHABET`. The patcher adds `sqlite3AlphabetInit` to the dispatcher. | Defines `ALPHABET_TEST` and `ALPHABET_BUILD_LIB` to export the `ab_*` helpers. |
 | [sqlite_ext_ctd.bat](sqlite_ext_ctd.bat) | Adds `ctd.c`, a standalone C API fixture. It has no SQLite initializer. The patcher's message about a missing initialization function is expected for this file. | Defines `CTD_TEST` and `CTD_BUILD_LIB` to export the `ctd_*` interface. |
 
-With `SQLITE_EXTRA=1`, the stock stage adds `misc_ext_init.c` to `EXTRA_SRC` and sets `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit`. With the template preset (`SQLITE_EXTRA=0`, `USE_EXTRAS=1`), the harness makes those same additions after running the project hooks. SQLite calls the generated dispatcher on each new connection. With Alphabet enabled, its initializer registers `alpha_string()`, `letters` and `digits`.
+With `SQLITE_EXTRA=1`, the stock stage adds `misc_ext_init.c` to `EXTRA_SRC` and sets `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit`. With the template preset (`SQLITE_EXTRA=0`, `USE_EXTRAS=1`), the harness processes the hooks first, then prepends `misc_ext_init.c` to their source paths and sets the dispatcher option. Both orders make `SQLITE_AUTOEXT_LIST` visible to project code. [Generated extension list](README.md#generated-extension-list) SQLite calls the generated dispatcher on each new connection. With Alphabet enabled, its initializer registers `alpha_string()`, `letters` and `digits`.
 
 ### Building local source edits
 
