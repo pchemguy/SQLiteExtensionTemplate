@@ -82,6 +82,12 @@ Run the [single preset](sqlite_msbuild_extra.bat) in a child CMD to keep its set
 cmd /d /c sqlite_msbuild_extra.bat
 ```
 
+### Generated extension list
+
+The [initializer patcher](tool/patch_sqlite_misc_autoext.tcl) also defines `SQLITE_AUTOEXT_LIST` in `misc_ext_init.c`. The driver places that file before project sources in `EXTRA_SRC`. A consumer later in the amalgamation can wrap the entries in brackets and pass the resulting array to SQLite's `json_each()`. Each selected initializer contributes a quoted lowercase name and a comma. With Alphabet alone the fragment is `"alphabet",`. CTD contributes no entry.
+
+[InfoSchema](https://github.com/pchemguy/SQLiteInfoSchema#autoexts-optional) uses this macro to build its optional `autoexts` view. The template itself ships Alphabet and CTD.
+
 ### Verify dispatcher integration
 
 Start `out\bin\sqlite3.exe ":memory:"` from the repository root and enter these queries.
