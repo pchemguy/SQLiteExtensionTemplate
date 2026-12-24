@@ -13,19 +13,28 @@
 #
 # The scan recognizes literal directives across backslash-newline splices and
 # respects C comments and quoted literals. It scans all conditional branches
-# and leaves macro-based includes for the compiler. An embedded copy replaces
-# a literal #pragma once with a comment. The source header retains its pragma.
+# and leaves macro-based includes for the compiler. Embedded copies of a
+# #pragma once header share a guard derived from its normalized path in tsrc.
+# The define stays at the pragma site, so an inactive include cannot suppress
+# a later active copy. The source header retains its pragma.
 #
 # Before writing, the script checks the targets, include paths, and reachable
-# graph for errors, including cycles. It then patches changed files in place,
-# dependencies first, including headers discovered below tsrc. The script
-# preserves bytes outside each replacement, including mixed line endings.
+# graph for errors, including cycles. MSVC Jim checks the staging root and
+# existing include components for reparse points before expanding them.
+# Both walks keep their state in Tcl arrays so include depth does not
+# consume bootstrap Jim's call stack.
+# The script then patches changed files in place, dependencies first,
+# including headers discovered below tsrc. It preserves bytes outside each
+# replacement, including mixed line endings.
+#
+# The adjacent file_utils.tcl provides normalized paths, exclusive staging
+# and rollback for Windows Jim. A fresh destination needs no backup.
 #
 # stderr traces each scan, expansion, staging, and installation by default.
 # Set BUNDLE_EXTRA_SRC_TRACE=0 to disable tracing. Patched filenames and the
 # final counts of scanned and patched files go to stdout.
-#
-# https://chatgpt.com/c/6a62ecf5-5bb8-83eb-ba7a-7ce302cf962c
+
+source [file join [file dirname [string map {\\ /} [info script]]] file_utils.tcl]
 
 set help [string trim {
 Usage: jimsh0 path/to/bundle_extra_src.tcl FILE...
@@ -61,6 +70,7 @@ proc trace_file {operation filename} {
 }
 
 set srcdir [file normalize "."]
+msvc_require_plain_path $srcdir
 
 # Padding for SQLite-style section comments.
 set s78 \
@@ -87,34 +97,6 @@ proc is_sqlite_public_header {includeName} {
     $includeName eq "sqlite3.h" ||
     $includeName eq "sqlite3ext.h"
   }]
-}
-
-# Return a path in the comparison form appropriate for the host platform.
-proc path_compare_form {path} {
-  if {$::tcl_platform(platform) eq "windows"} {
-    set path [string tolower [string map {\\ /} $path]]
-  }
-  return [string trimright $path /]
-}
-
-# Jim resolves an existing final link on Unix. Full Tcl resolves links in
-# parent components, so place the link in that position before normalizing.
-proc normalize_existing {path} {
-  if {$::tcl_platform(engine) eq "Tcl" && [file type $path] eq "link"} {
-    return [file dirname [file normalize "$path/__leaf__"]]
-  }
-  return [file normalize $path]
-}
-
-# Return true if PATH is BASE itself or is below BASE.
-proc path_is_within {base path} {
-  set base [path_compare_form $base]
-  set path [path_compare_form $path]
-  if {$path eq $base} {
-    return 1
-  }
-  set prefix "${base}/"
-  return [string equal -length [string length $prefix] $prefix $path]
 }
 
 # All graph paths have already been normalized beneath the source directory.
@@ -147,6 +129,7 @@ proc resolve_target {name} {
   if {![file isfile $path]} {
     error "target does not exist or is not a regular file: $path"
   }
+  msvc_require_plain_path $path
   set path [normalize_existing $path]
   if {![path_is_within $srcdir $path]} {
     error "target escapes source directory: $name"
@@ -177,6 +160,7 @@ proc resolve_include {includeName includingFile lineNumber} {
     } else {
       set candidate "[string trimright $candidate /]/$part"
       if {[file exists $candidate]} {
+        msvc_require_plain_path $candidate
         set candidate [normalize_existing $candidate]
         if {![path_is_within $srcdir $candidate]} {
           error "$includingFile:$lineNumber: include escapes source directory: $includeName"
@@ -293,10 +277,9 @@ proc read_directive {line blockVar} {
   return [list $kind $name $prefix $suffix]
 }
 
-# Discover dependencies and record the byte spans of the directives to edit.
+# Record one file's direct dependencies and the spans of directives to edit.
 proc scan_file {filename} {
   global includes edits embedded
-  if {[info exists includes($filename)]} { return }
 
   trace_file scan $filename
   set raw [read_binary_file $filename]
@@ -333,7 +316,7 @@ proc scan_file {filename} {
     lassign $directive kind name prefix suffix
     set child ""
     if {$kind eq "once"} {
-      # Only the copy embedded in a parent elides this pragma.
+      # Only the embedded view needs the generated guard.
       set embedded($filename) ""
     } elseif {[is_sqlite_public_header $name]} {
       set kind public
@@ -347,37 +330,77 @@ proc scan_file {filename} {
     if {$eol eq ""} { set eol $lastEol }
     lappend edits($filename) [list $start $stop $kind $name $child $prefix $suffix $eol]
   }
-
-  foreach child $includes($filename) { scan_file $child }
 }
 
-# Visit one include-graph node and append it after all of its dependencies.
-proc visit_file {filename} {
-  global state includes order stack
-
-  if {[info exists state($filename)]} {
-    if {$state($filename) == 2} {
-      return
+# Push children in reverse order so the first include is scanned first.
+proc scan_graph {roots} {
+  global includes
+  set count 0
+  foreach root [lreverse $roots] { set pending([incr count]) $root }
+  while {$count > 0} {
+    set filename $pending($count)
+    incr count -1
+    if {[info exists includes($filename)]} { continue }
+    scan_file $filename
+    foreach child [lreverse $includes($filename)] {
+      set pending([incr count]) $child
     }
-    if {$state($filename) == 1} {
-      set first [lsearch -exact $stack $filename]
-      set cycle [concat [lrange $stack $first end] [list $filename]]
-      set names {}
-      foreach path $cycle {
-        lappend names [source_name $path]
+  }
+}
+
+# Each frame holds the active file and its next child. An edge to an active
+# file closes a cycle. A finished file can be shared by any number of parents.
+proc dependency_order {roots} {
+  global includes
+  set order {}
+  foreach root $roots {
+    if {[info exists done($root)]} { continue }
+    set depth 0
+    set path(0) $root
+    set next(0) 0
+    set active($root) 0
+    while {$depth >= 0} {
+      set filename $path($depth)
+      if {$next($depth) == [llength $includes($filename)]} {
+        unset active($filename)
+        set done($filename) 1
+        lappend order $filename
+        incr depth -1
+        continue
       }
-      error "local include cycle detected: [join $names { -> }]"
+
+      set child [lindex $includes($filename) $next($depth)]
+      incr next($depth)
+      if {[info exists done($child)]} { continue }
+      if {[info exists active($child)]} {
+        set names {}
+        for {set i $active($child)} {$i <= $depth} {incr i} {
+          lappend names [source_name $path($i)]
+        }
+        lappend names [source_name $child]
+        error "local include cycle detected: [join $names { -> }]"
+      }
+      incr depth
+      set path($depth) $child
+      set next($depth) 0
+      set active($child) $depth
     }
   }
+  return $order
+}
 
-  set state($filename) 1
-  lappend stack $filename
-  foreach child $includes($filename) {
-    visit_file $child
+# Encode punctuation (including underscores) unambiguously. Use the same
+# identifier across independent invocations that share a translation unit.
+proc once_guard {filename} {
+  set guard SQLITE_BUNDLE_ONCE_
+  foreach ch [split [path_compare_form [source_name $filename]] ""] {
+    if {[regexp {^[a-zA-Z0-9]$} $ch]} {
+      append guard $ch
+    } else {
+      append guard [format "_%06X" [scan $ch %c]]
+    }
   }
-  set stack [lrange $stack 0 end-1]
-  set state($filename) 2
-  lappend order $filename
+  return $guard
 }
 
 # Copy untouched spans verbatim. New lines inside an insertion use the
@@ -391,20 +414,22 @@ proc expanded_file_data {filename original forEmbedding} {
     if {$kind eq "once" && !$forEmbedding} { continue }
     append result [string range $original $offset $first-1] $prefix
     switch -- $kind {
-      once   { append result "/* bundle_extra_src: #pragma once elided */" }
+      once   { append result "#define [once_guard $filename] 1" }
       public { append result "/* bundle_extra_src: sqlite public header already supplied */" }
       include {
+        append result [section_comment "Begin file $name"] $eol
         if {[info exists embedded($child)]} {
           set body $embedded($child)
+          append result "#ifndef [once_guard $child]" $eol
         } else {
           set body [read_binary_file $child]
         }
-        append result [section_comment "Begin file $name"] $eol
         if {$body ne ""} {
           set content [join [physical_lines $body] $eol]
           append result $content $eol
           if {[string index $content end] eq "\\"} { append result $eol }
         }
+        if {[info exists embedded($child)]} { append result "#endif" $eol }
         append result [section_comment "End of $name"]
       }
     }
@@ -414,48 +439,6 @@ proc expanded_file_data {filename original forEmbedding} {
   if {$offset == 0} { return $original }
   append result [string range $original $offset end]
   return $result
-}
-
-# Reserve a new sibling by opening it exclusively. This also protects
-# dangling links on platforms where file exists cannot see them.
-proc open_sibling {filename suffix pathVar} {
-  upvar 1 $pathVar path
-  set failures 0
-  for {set n 0} {1} {incr n} {
-    set path "${filename}.$n.$suffix"
-    if {[file exists $path]} { continue }
-    if {![catch {open $path {WRONLY CREAT EXCL}} channel]} { return $channel }
-    if {![catch {file lstat $path}]} { continue }
-    # Some Jim builds report the same generic error code for an occupied
-    # dangling link and a permission failure. Try another name, with a bound.
-    if {[incr failures] >= 16} { error $channel }
-  }
-}
-
-# Jim's forced rename on Windows removes the destination before renaming.
-# Retain the original in the same directory until the new name is installed.
-proc install_file {tmpPath filename} {
-  if {$::tcl_platform(platform) ne "windows" || $::tcl_platform(engine) ne "Jim"} {
-    file rename -force $tmpPath $filename
-    return
-  }
-  set reserved [open_sibling $filename tmp.orig backup]
-  try {
-    close $reserved
-    # This process owns the empty destination. Keep the original there until
-    # the staged file is successfully installed.
-    file rename -force $filename $backup
-  } on error {message options} {
-    catch {file delete $backup}
-    return {*}$options $message
-  }
-  if {[catch {file rename $tmpPath $filename} message]} {
-    if {[catch {file rename $backup $filename} restoreError]} {
-      error "$message (original retained at $backup; restore failed: $restoreError)"
-    }
-    error $message
-  }
-  file delete $backup
 }
 
 # Write and close the staged file before replacing the original.
@@ -473,20 +456,11 @@ proc rewrite_file {filename} {
   }
 
   trace_file stage $filename
-  set tmpChannel [open_sibling $filename tmp tmpPath]
-  try {
-    try {
-      fconfigure $tmpChannel -translation binary
-      puts -nonewline $tmpChannel $expanded
-      flush $tmpChannel
-    } finally {
-      close $tmpChannel
-    }
+  with_staged_file $filename tmpChannel {
+    fconfigure $tmpChannel -translation binary
+    puts -nonewline $tmpChannel $expanded
+  } {
     trace_file install $filename
-    install_file $tmpPath $filename
-  } on error {message options} {
-    catch {file delete $tmpPath}
-    return {*}$options $message
   }
 
   return 1
@@ -496,10 +470,7 @@ array set edits {}
 array set embedded {}
 array set spelling {}
 array set includes {}
-array set state {}
 set roots {}
-set order {}
-set stack {}
 
 # Phase 1: validate targets and scan the complete graph without changing files.
 foreach target $targets {
@@ -508,14 +479,10 @@ foreach target $targets {
     lappend roots $path
   }
 }
-foreach root $roots {
-  scan_file $root
-}
+scan_graph $roots
 
 # Phase 2: produce a dependency-first order and reject cycles before writing.
-foreach root $roots {
-  visit_file $root
-}
+set order [dependency_order $roots]
 
 # Phase 3: patch every discovered source in place, leaves before parents.
 set changed 0
