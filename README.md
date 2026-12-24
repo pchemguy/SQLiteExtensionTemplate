@@ -28,7 +28,7 @@ The template is intended for small or medium SQLite extensions with C logic wort
 
 ## Build the worked example on Windows
 
-Run the commands from the repository root in Windows CMD. Install the Visual C++ Build Tools with a Windows SDK and use a checkout path without spaces for the project hooks.
+Run the commands from the repository root in Windows CMD. Install the Visual C++ Build Tools with a Windows SDK and use a checkout path without spaces for SQLite's `Makefile.msc`.
 
 **Use one base directory per build.** Keep each architecture, build configuration or dependency installation in a separate checkout or copy of the template. The harness stages dependencies under `out\sqlite` and packages headers and libraries outside `out\build`. The CFFI builder also writes the wrapper and copies binaries under `alphabet\src\alphabet`. Replacing only `out\build` does not isolate two configurations.
 
@@ -70,7 +70,7 @@ cmd /d /c sqlite_msbuild.bat
 `USE_EXTRAS=1` runs both project hooks, but only Alphabet has a SQL feature to enable:
 
 - The [Alphabet hook](sqlite_ext_alphabet.bat) skips the component when `SQLITE_ENABLE_ALPHABET=0`. Otherwise it adds `-DSQLITE_ENABLE_ALPHABET`, the compile definition that guards the dispatcher’s call to `sqlite3AlphabetInit(db)`.
-- There is no `SQLITE_ENABLE_CTD` switch. The [CTD hook](sqlite_ext_ctd.bat) adds `ctd.c` whenever project hooks run. CTD has no SQLite initializer for the dispatcher to call.
+- The [CTD hook](sqlite_ext_ctd.bat) stages `ctd.c` as plain C whenever project hooks run. It needs no SQLite initializer or `SQLITE_ENABLE_CTD` switch.
 
 `USE_TEST=1` enables the C test exports of the included components.
 
@@ -84,7 +84,7 @@ cmd /d /c sqlite_msbuild_extra.bat
 
 ### Generated extension list
 
-The [initializer patcher](tool/patch_sqlite_misc_autoext.tcl) also defines `SQLITE_AUTOEXT_LIST` in `misc_ext_init.c`. The driver places that file before project sources in `EXTRA_SRC`. A consumer later in the amalgamation can wrap the entries in brackets and pass the resulting array to SQLite's `json_each()`. Each selected initializer contributes a quoted lowercase name and a comma. With Alphabet alone the fragment is `"alphabet",`. CTD contributes no entry.
+In both test builds, the [initializer patcher](tool/patch_sqlite_misc_autoext.tcl) defines `SQLITE_AUTOEXT_LIST` in `misc_ext_init.c`. The driver places that file before project sources in `EXTRA_SRC`. A consumer later in the amalgamation can wrap the entries in brackets and pass the resulting array to SQLite's `json_each()`. Each selected initializer contributes a quoted lowercase name and a comma. With the template preset, the fragment is `"alphabet",`. CTD contributes no entry. A [CTD-only build](sqlite_msbuild.md#build-ctd-alone) omits the dispatcher and the macro.
 
 [InfoSchema](https://github.com/pchemguy/SQLiteInfoSchema#autoexts-optional) uses this macro to build its optional `autoexts` view. The template itself ships Alphabet and CTD.
 
@@ -363,8 +363,8 @@ The [CTD API catalogue](src/ctd_api.h) documents these contracts. The [fixtures]
 ## Adapting the template
 
 1. **Define the C contract.** For each component the wrapper should expose, provide `src\<name>.c`, `src\<name>.h` and `src\<name>_api.h`. The [wrapper builder](alphabet/src/alphabet/build_wrapper.py) scans every `*_api.h` and checks that the matching linkage header contains `<NAME>_TEST` and defines `<NAME>_TEST_API`. Keep compiler-only includes and linkage logic in `<name>.h`. The catalogue supplies the declarations for `ffi.cdef()`; document pointer direction, valid ranges, length units, ownership, lifetime and failure behavior there.
-2. **Stage your own sources.** Add a `sqlite_ext_<name>.bat` hook beside `sqlite_msbuild.bat`; `USE_EXTRAS=1` runs the project hooks. When copying the [Alphabet hook](sqlite_ext_alphabet.bat), change `URL_PREFIX`, the filenames and the cache path to use your own repository and intended revision. Stage the sources and headers in `tsrc`, run the patcher and bundler on the staged C file, and append it to `EXTRA_SRC`. When `USE_TEST=1`, add `-D<NAME>_TEST` and `-D<NAME>_BUILD_LIB` to `OPT_XTRA`.
-3. **Register SQL features separately from compiling them.** For a SQL extension, provide an initializer the [patcher](tool/patch_sqlite_misc_autoext.tcl) recognizes, such as `sqlite3AlphabetInit`. Enable the matching dispatcher guard (for Alphabet, `SQLITE_ENABLE_ALPHABET`) in the hook. The harness includes the dispatcher for project hooks with either setting of `SQLITE_EXTRA`. Adding a C file to `EXTRA_SRC` alone does not register a SQL function. A plain C module like [CTD](sqlite_ext_ctd.bat) needs neither a SQLite initializer nor a dispatcher guard.
+2. **Stage your own sources.** Add a `sqlite_ext_<name>.bat` hook beside `sqlite_msbuild.bat`. With `USE_EXTRAS=1` the driver runs these hooks. Adapt the download URL, filenames and cache path to your repository and revision. Pass the C source and its `--header` dependencies to [stage_sources.bat](tool/stage_sources.bat) in one call. Use each basename once per build and [include local headers by basename](sqlite_msbuild.md#project-hooks-and-sql-registration). Check its exit status before adding `-D<NAME>_TEST` and `-D<NAME>_BUILD_LIB` to `OPT_XTRA` for `USE_TEST=1`.
+3. **Choose how SQLite uses the component.** Follow the [Alphabet hook](sqlite_ext_alphabet.bat) for a SQL extension. Its `ALPHABET` argument lets the helper validate `sqlite3AlphabetInit` and define `SQLITE_ENABLE_ALPHABET`. Follow the [CTD hook](sqlite_ext_ctd.bat) for plain C. Its `--plain` argument selects copying and include expansion without SQL registration. The driver handles [source order and dispatcher selection](sqlite_msbuild.md#project-hooks-and-sql-registration).
 4. **Verify the result.** Rebuild SQLite, check the [DLL exports](sqlite_msbuild.md#exports-and-packaged-files) and, for a SQL extension, check registration on a new connection. Stage the matching headers, compile the wrapper, then test the C contract and the SQL behavior through their respective interfaces.
 
 ## Repository guide
