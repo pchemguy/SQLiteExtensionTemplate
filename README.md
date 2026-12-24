@@ -151,14 +151,13 @@ These tests cover scalar arities 1, 2 and 3, argument handling and [virtual-tabl
 
 ### Compile the CFFI wrapper and run pytest
 
-Use the same Python and an active MSVC environment. The SQLite harness collects `sqlite3*.h` under `out\include`. The wrapper compiler also needs the original `alphabet.h`, `ctd.h` and their `_api.h` catalogues. Copy the project's headers from the same revision used for the DLL before invoking the builder.
+Use the same Python and an active MSVC environment. The SQLite harness collects `sqlite3*.h` under `out\include`. The wrapper compiler reads `alphabet.h`, `ctd.h` and their `_api.h` catalogues directly from `src\`. Use the same revision that supplied the DLL's C sources.
 
 ```cmd
-copy /y "src\*.h" "out\include\"
 python alphabet\src\alphabet\build_wrapper.py
 ```
 
-The builder discovers each `src\*_api.h` with its matching `.c` and `.h`. In CFFI’s out-of-line API mode, the builder reads the catalogue for `ffi.cdef()` and the C compiler checks the generated wrapper against the staged component headers. The builder compiles a single **`_cffi_wrapper`** with `<NAME>_TEST` and `<NAME>_USE_LIB` and links it against the import libraries in `out\lib\import`; the C implementation stays in `sqlite3.dll`. It writes the wrapper under `alphabet\src\alphabet` and copies the contents of `out\bin` beside it. The pytest fixtures import that prebuilt module and expose its `ffi` and `lib` objects. [Wrapper builder](alphabet/src/alphabet/build_wrapper.py) · [Fixtures](alphabet/tests/conftest.py)
+The builder discovers each `src\*_api.h` with its matching `.c` and `.h`. In CFFI’s out-of-line API mode, the builder reads the catalogue for `ffi.cdef()` and the C compiler checks the generated wrapper against the component headers in `src\`. The builder compiles a single **`_cffi_wrapper`** with `<NAME>_TEST` and `<NAME>_USE_LIB` and links it against the import libraries in `out\lib\import`; the C implementation stays in `sqlite3.dll`. It writes the wrapper under `alphabet\src\alphabet` and copies the contents of `out\bin` beside it. The builder checks that a fresh Python process can import the result. The pytest fixtures import that prebuilt module and expose its `ffi` and `lib` objects. [Wrapper builder](alphabet/src/alphabet/build_wrapper.py) · [Fixtures](alphabet/tests/conftest.py)
 
 To run the C API tests for both modules, use the following subset.
 
@@ -177,6 +176,8 @@ With either documented test build, run the entire suite.
 ```cmd
 python -m pytest alphabet\tests
 ```
+
+On Linux, `python alphabet/src/alphabet/build_wrapper.py` requires a prebuilt SQLite library exporting both test APIs and the matching SQLite headers in `out/include`. The builder looks for `libsqlite3.so.0` or `libsqlite3.so` in `out/lib`, `out/bin`, then `out/lib/import`. It stages `libsqlite3.so.0` beside the wrapper and links against that copy. Python's `sqlite3` must also use the test build for SQL tests. Run the [builder checks](tests/test_build_wrapper.py) separately with `python -m pytest tests/test_build_wrapper.py`.
 
 ### Run pytest from a staged directory
 
@@ -375,7 +376,7 @@ The [CTD API catalogue](src/ctd_api.h) documents these contracts. The [fixtures]
 1. **Define the C contract.** For each component the wrapper should expose, provide `src\<name>.c`, `src\<name>.h` and `src\<name>_api.h`. The [wrapper builder](alphabet/src/alphabet/build_wrapper.py) scans every `*_api.h` and checks that the matching linkage header contains `<NAME>_TEST` and defines `<NAME>_TEST_API`. Keep compiler-only includes and linkage logic in `<name>.h`. The catalogue supplies the declarations for `ffi.cdef()`; document pointer direction, valid ranges, length units, ownership, lifetime and failure behavior there.
 2. **Stage your own sources.** Add a `sqlite_ext_<name>.bat` hook beside `sqlite_msbuild.bat`. With `USE_EXTRAS=1` the driver runs these hooks. Adapt the download URL, filenames and cache path to your repository and revision. Pass the C source and its `--header` dependencies to [stage_sources.bat](tool/stage_sources.bat) in one call. Use each basename once per build and [include local headers by basename](sqlite_msbuild.md#project-hooks-and-sql-registration). The [staged bundler](tool/bundle_staged.tcl) checks that the C sources reach every declared header and expands dependencies in memory. Only the selected C sources are rewritten. Check the return code from `stage_sources.bat` before adding `-D<NAME>_TEST` and `-D<NAME>_BUILD_LIB` to `OPT_XTRA` for `USE_TEST=1`.
 3. **Choose how SQLite uses the component.** Follow the [Alphabet hook](sqlite_ext_alphabet.bat) for a SQL extension. Its `ALPHABET` argument lets the helper validate `sqlite3AlphabetInit` and define `SQLITE_ENABLE_ALPHABET`. Follow the [CTD hook](sqlite_ext_ctd.bat) for plain C. Its `--plain` argument selects copying and include expansion without SQL registration. The driver handles [source order and dispatcher selection](sqlite_msbuild.md#project-hooks-and-sql-registration).
-4. **Verify the result.** Rebuild SQLite, check the [DLL exports](sqlite_msbuild.md#exports-and-packaged-files) and, for a SQL extension, check registration on a new connection. Stage the matching headers, compile the wrapper, then test the C contract and the SQL behavior through their respective interfaces.
+4. **Verify the result.** Rebuild SQLite, check the [DLL exports](sqlite_msbuild.md#exports-and-packaged-files) and, for a SQL extension, check registration on a new connection. Compile the wrapper from the matching checkout, then test the C contract and the SQL behavior through their respective interfaces.
 
 ## Repository guide
 

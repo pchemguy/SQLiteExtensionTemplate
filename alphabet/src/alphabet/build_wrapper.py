@@ -11,9 +11,9 @@ For each discovered component, the generated CFFI wrapper:
 * consumes declarations from ``<name>_api.h`` via :func:`load_cdef_header`;
 * includes ``<name>.h`` in the generated C source;
 * defines ``<NAME>_TEST`` and ``<NAME>_USE_LIB`` while compiling the wrapper;
-* links against discovered import libraries and any explicitly supplied
-  libraries; and
-* copies runtime binaries from ``out/bin`` beside the built Python extension.
+* links against the staged shared library on Linux or the discovered
+  import libraries on Windows; and
+* copies runtime binaries beside the built Python extension.
 
 The builder targets CFFI out-of-line API mode with dynamic linking to
 pre-built C libraries.
@@ -23,7 +23,7 @@ https://chatgpt.com/c/6a7813fc-5d80-83eb-a476-70760939b048
 
 import platform
 import sys
-import os
+import subprocess
 import re
 from pathlib import Path
 import shutil
@@ -275,9 +275,10 @@ class Config:
     def get_libraries(self, *extra_libraries: str) -> list[str]:
         """Return library names to link into the generated wrapper.
 
-        If :attr:`repo_libimport` exists, all ``*.lib`` files in that directory
-        are discovered in deterministic filename order and added using their
-        stem names. Explicitly supplied libraries are then appended.
+        On Linux, link the exact runtime filename staged by :meth:`copy_bin`.
+        On Windows, all ``*.lib`` files in :attr:`repo_libimport` are discovered
+        in deterministic filename order and added using their stem names.
+        Explicitly supplied libraries are then appended.
 
         A trailing ``.lib`` suffix on an explicit library name is stripped
         case-insensitively because CFFI/distutils expects logical library names
@@ -299,7 +300,10 @@ class Config:
 
         import_lib_dir = self.repo_libimport
 
-        if import_lib_dir.is_dir():
+        if sys.platform == "linux":
+            # GNU ld accepts -l:filename without a separate linker symlink.
+            libraries.append(":libsqlite3.so.0")
+        elif import_lib_dir.is_dir():
             libraries.extend(
                 path.stem for path in sorted(import_lib_dir.glob("*.lib"))
             )
@@ -401,9 +405,9 @@ class Config:
     def get_include_dirs(self, *extra_include_dirs: str | Path) -> list[str]:
         """Return validated C header search directories.
 
-        The package directory is always included first. :attr:`repo_inc` is
-        included when it exists. Explicit include directories are validated and
-        appended in caller-supplied order.
+        Search the package and component source directories before staged
+        SQLite headers so the compiler and CFFI read the same catalogue.
+        Explicit include directories follow in caller-supplied order.
 
         Args:
             *extra_include_dirs:
@@ -418,7 +422,7 @@ class Config:
                 If an explicit include directory does not exist or is not a
                 directory.
         """
-        include_dirs = [str(self.prefix)]
+        include_dirs = [str(self.prefix), str(self.c_src)]
 
         if self.repo_inc.is_dir():
             include_dirs.append(str(self.repo_inc))
@@ -461,12 +465,26 @@ class Config:
     def copy_bin(self) -> None:
         """Copy staged runtime binaries into the wrapper package directory.
 
-        The contents of :attr:`repo_bin` are copied directly into
+        On Linux, stage the SQLite test library under its runtime name.
+        On Windows, the contents of :attr:`repo_bin` are copied directly into
         :attr:`prefix`. Existing files are overwritten and existing
         subdirectories are merged.
 
-        If :attr:`repo_bin` does not exist, the method performs no action.
+        A missing Windows binary directory is ignored.
         """
+        if sys.platform == "linux":
+            directories = (self.repo_libimport.parent, self.repo_bin, self.repo_libimport)
+            for directory in directories:
+                for name in ("libsqlite3.so.0", "libsqlite3.so"):
+                    source = directory / name
+                    if source.is_file():
+                        shutil.copy2(source, self.prefix / "libsqlite3.so.0")
+                        return
+            raise FileNotFoundError(
+                f"Missing SQLite test library under {self.repo_root / 'out'}: "
+                "expected libsqlite3.so.0 or libsqlite3.so"
+            )
+
         if not self.repo_bin.is_dir():
             return
 
@@ -557,11 +575,34 @@ def main() -> int:
         extra_link_args=config.extra_link_args,
     )
 
+    # Linux links the same file the loader will find beside the wrapper.
+    if sys.platform == "linux":
+        config.copy_bin()
+
     ffibuilder.compile(
         tmpdir=str(config.prefix),
         verbose=True,
     )
-    config.copy_bin()
+    if sys.platform != "linux":
+        config.copy_bin()
+
+    # Linking can succeed with unresolved symbols. Verify in a fresh process.
+    check = f"from {config.wrapper_name} import ffi, lib"
+    if sys.platform == "linux":
+        # A different SQLite on the loader path can mask missing exports.
+        check += (
+            "\nimport ctypes, os"
+            "\ntry:"
+            "\n    ctypes.CDLL('./libsqlite3.so.0', mode=os.RTLD_NOLOAD)"
+            "\nexcept OSError:"
+            "\n    raise ImportError('Expected the staged libsqlite3.so.0') from None"
+        )
+
+    subprocess.run(
+        [sys.executable, "-c", check],
+        cwd=config.prefix,
+        check=True,
+    )
 
     return 0
 
