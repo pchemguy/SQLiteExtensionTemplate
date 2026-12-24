@@ -20,16 +20,8 @@ if "%SQLITE_ENABLE_ALPHABET%"=="0" (
     exit /b 0
 )
 
-call :ALPHABET_DOWNLOAD
-if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
-
-call "%TOOLDIR%\stage_sources.bat" "%~nx0" ^
-    ALPHABET "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.c" ^
-    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.h" ^
-    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet_api.h"
-if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
-
-if "%USE_TEST%"=="1" set "OPT_XTRA=%OPT_XTRA% -DALPHABET_TEST -DALPHABET_BUILD_LIB"
+call :ALPHABET_DOWNLOAD || exit /b !ERRORLEVEL!
+call :EXTRA_SRC_THIRD   || exit /b !ERRORLEVEL!
 
 echo:
 echo %WARN% Completed SQLite Alphabet Demo preparation.
@@ -74,6 +66,32 @@ echo:
 endlocal & exit /b 0
 :: ============================================================================
 :: ============================================================================ ALPHABET_DOWNLOAD END
+
+
+:: ============================================================================ EXTRA_SRC_THIRD BEGIN
+:: ============================================================================
+:EXTRA_SRC_THIRD
+
+set "SECTION=EXTRA_SRC_THIRD"
+
+call "%TOOLDIR%\stage_sources.bat" "%~nx0" ^
+    ALPHABET "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.c" ^
+    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.h" ^
+    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet_api.h"
+if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
+
+if "%USE_TEST%"=="1" (
+    set OPT_XTRA=%OPT_XTRA% ^
+                 -DALPHABET_TEST ^
+                 -DALPHABET_BUILD_LIB
+)
+
+echo:
+echo %INFO% ~~~~~ %SECTION% ~~~~~
+echo:
+exit /b 0
+:: ============================================================================
+:: ============================================================================ EXTRA_SRC_THIRD END
 
 
 :: ============================================================================ MKDIR__DIR BEGIN
