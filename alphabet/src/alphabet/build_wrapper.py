@@ -2,15 +2,15 @@
 Build the project's out-of-line CFFI wrapper against discovered C components.
 
 The builder assumes a repository layout in which C components live under
-``<repo>/src`` and built artifacts are staged under ``<repo>/out``. Each
-wrapper-enabled C component is identified by a ``<name>_api.h`` header and must
-also provide matching ``<name>.h`` and ``<name>.c`` files.
+`<repo>/src` and built artifacts are staged under `<repo>/out`. Each
+wrapper-enabled C component is identified by a `<name>_api.h` header and must
+also provide matching `<name>.h` and `<name>.c` files.
 
 For each discovered component, the generated CFFI wrapper:
 
-* consumes declarations from ``<name>_api.h`` via :func:`load_cdef_header`;
-* includes ``<name>.h`` in the generated C source;
-* defines ``<NAME>_TEST`` and ``<NAME>_USE_LIB`` while compiling the wrapper;
+* consumes declarations from `<name>_api.h` via :func:`load_cdef_header`;
+* includes `<name>.h` in the generated C source;
+* defines `<NAME>_TEST` and `<NAME>_USE_LIB` while compiling the wrapper;
 * links against the staged shared library on Linux or the discovered
   import libraries on Windows; and
 * copies runtime binaries beside the built Python extension.
@@ -61,7 +61,7 @@ class Config:
             Directory containing this builder module and the generated CFFI
             extension.
         program_name:
-            Upper-case name of ``prefix``.
+            Upper-case name of `prefix`.
         wrapper_name:
             Python extension module name passed to :meth:`FFI.set_source`.
         repo_root:
@@ -140,17 +140,17 @@ class Config:
     def discover_wrapper_components(self) -> None:
         """Discover and validate C components eligible for the CFFI wrapper.
 
-        Component discovery is driven by files matching ``*_api.h`` under
+        Component discovery is driven by files matching `*_api.h` under
         :attr:`c_src`. For each discovered component name, this method requires
         all of the following files to exist:
 
-        * ``<name>.c``
-        * ``<name>.h``
-        * ``<name>_api.h``
+        * `<name>.c`
+        * `<name>.h`
+        * `<name>_api.h`
 
-        The top-level ``<name>.h`` header must additionally contain the
-        component test macro ``<NAME>_TEST`` and at least one preprocessor
-        definition of ``<NAME>_TEST_API``.
+        The top-level `<name>.h` header must additionally contain the
+        component test macro `<NAME>_TEST` and at least one preprocessor
+        definition of `<NAME>_TEST_API`.
 
         Validation is performed for all discovered components before
         :attr:`wrapper_c_components` is updated. This prevents a failed
@@ -222,25 +222,25 @@ class Config:
         Each discovered C component contributes two automatically generated
         macros:
 
-        * ``<NAME>_TEST``
-        * ``<NAME>_USE_LIB``
+        * `<NAME>_TEST`
+        * `<NAME>_USE_LIB`
 
         Additional macros are appended after validation.
 
         Args:
             *extra_c_macros:
-                Additional two-item ``(name, value)`` macro tuples. ``name``
-                must be a non-empty string. ``value`` must be either a string
-                or ``None``.
+                Additional two-item `(name, value)` macro tuples. `name`
+                must be a non-empty string. `value` must be either a string
+                or `None`.
 
         Returns:
-            Macro tuples suitable for the ``define_macros`` argument of
+            Macro tuples suitable for the `define_macros` argument of
             :meth:`FFI.set_source`.
 
         Raises:
             TypeError:
                 If a macro name is not a string or a macro value is neither a
-                string nor ``None``.
+                string nor `None`.
             ValueError:
                 If a macro tuple does not contain exactly two items or if its
                 name is empty.
@@ -276,11 +276,11 @@ class Config:
         """Return library names to link into the generated wrapper.
 
         On Linux, link the exact runtime filename staged by :meth:`copy_bin`.
-        On Windows, all ``*.lib`` files in :attr:`repo_libimport` are discovered
+        On Windows, all `*.lib` files in :attr:`repo_libimport` are discovered
         in deterministic filename order and added using their stem names.
         Explicitly supplied libraries are then appended.
 
-        A trailing ``.lib`` suffix on an explicit library name is stripped
+        A trailing `.lib` suffix on an explicit library name is stripped
         case-insensitively because CFFI/distutils expects logical library names
         rather than Windows import-library filenames.
 
@@ -289,7 +289,7 @@ class Config:
                 Additional logical library names.
 
         Returns:
-            Library names suitable for the ``libraries`` argument of
+            Library names suitable for the `libraries` argument of
             :meth:`FFI.set_source`.
 
         Raises:
@@ -331,7 +331,7 @@ class Config:
                 Additional library directories. Empty values are ignored.
 
         Returns:
-            Directory paths as strings suitable for the ``library_dirs``
+            Directory paths as strings suitable for the `library_dirs`
             argument of :meth:`FFI.set_source`.
 
         Raises:
@@ -360,16 +360,16 @@ class Config:
         return library_dirs
 
     def get_c_includes(self, *extra_c_includes: str) -> str:
-        """Generate the C ``#include`` block used by ``FFI.set_source()``.
+        """Generate the C `#include` block used by `FFI.set_source()`.
 
         Each discovered wrapper component contributes an include directive for
-        its top-level ``<name>.h`` header. Additional header names are validated
+        its top-level `<name>.h` header. Additional header names are validated
         and appended afterward.
 
         Args:
             *extra_c_includes:
                 Additional C header names. Each value must be a string ending
-                in ``.h``.
+                in `.h`.
 
         Returns:
             A newline-delimited C source fragment ending with a trailing
@@ -379,7 +379,7 @@ class Config:
             TypeError:
                 If an extra include is not a string.
             ValueError:
-                If an extra include does not end in ``.h``.
+                If an extra include does not end in `.h`.
         """
         includes = [
             f'#include "{name}.h"'
@@ -414,7 +414,7 @@ class Config:
                 Additional include directories.
 
         Returns:
-            Directory paths as strings suitable for the ``include_dirs``
+            Directory paths as strings suitable for the `include_dirs`
             argument of :meth:`FFI.set_source`.
 
         Raises:
@@ -438,9 +438,9 @@ class Config:
         return include_dirs
 
     def get_cdef(self, extra_c_snippet: str | None = None) -> str:
-        """Assemble declarations passed to ``FFI.cdef()``.
+        """Assemble declarations passed to `FFI.cdef()`.
 
-        The ``<name>_api.h`` header for every discovered wrapper component is
+        The `<name>_api.h` header for every discovered wrapper component is
         loaded and transformed by :func:`load_cdef_header`. The resulting
         declaration blocks are joined with one blank line between components.
 
@@ -498,12 +498,12 @@ class Config:
 
 
 def load_cdef_header(path: str | Path) -> str:
-    """Load a dual-use C API header and normalize it for ``FFI.cdef()``.
+    """Load a dual-use C API header and normalize it for `FFI.cdef()`.
 
     The transformation removes the supported preprocessor directives that are
     meaningful to a C compiler but invalid or unnecessary in CFFI declarations.
-    Component ``*_TEST_DATA_API`` declaration markers are converted to
-    ``extern`` and generic ``*_API`` markers are removed.
+    Component `*_TEST_DATA_API` declaration markers are converted to
+    `extern` and generic `*_API` markers are removed.
 
     Args:
         path:
@@ -549,7 +549,7 @@ def main() -> int:
     """Discover components, build the CFFI wrapper, and stage runtime binaries.
 
     Returns:
-        Process exit status. ``0`` indicates successful wrapper generation and
+        Process exit status. `0` indicates successful wrapper generation and
         runtime binary staging.
 
     Raises:
