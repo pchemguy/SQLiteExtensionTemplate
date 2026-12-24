@@ -208,6 +208,16 @@ In the [standalone CTD build](https://github.com/pchemguy/CFFI_Pytest_C_Testing#
 
 The [original callback test](https://github.com/pchemguy/CFFI_Pytest_C_Testing/blob/main/ctd/tests/test_cffi_usage_patterns.py) and [its counterpart in this template](alphabet/tests/test_cffi_usage_patterns.py) illustrate what stays the same: both pass a Python callback and user data to `lib.ctd_apply_callback()` and check that it returns `CTD_OK` and writes `32` to the output. The test exercises the component through its own C API regardless of which DLL contains it.
 
+### Check the build hooks
+
+From the repository root, run [the hook tests](tests/test_build_hooks.py) explicitly. The default pytest configuration selects `alphabet/tests`.
+
+```cmd
+python -m pytest -rs tests\test_build_hooks.py
+```
+
+The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They check that bundling preserves the staged Alphabet and CTD headers and that a second hook cannot claim a dependency’s public header in either registration order. On Windows, the suite also runs both batch hooks with a temporary source cache. For the three opt-in MSVC builds, see [the native hook checks](sqlite_msbuild.md#project-hooks-and-sql-registration).
+
 ## The Alphabet SQL interface
 
 ```sql
@@ -363,7 +373,7 @@ The [CTD API catalogue](src/ctd_api.h) documents these contracts. The [fixtures]
 ## Adapting the template
 
 1. **Define the C contract.** For each component the wrapper should expose, provide `src\<name>.c`, `src\<name>.h` and `src\<name>_api.h`. The [wrapper builder](alphabet/src/alphabet/build_wrapper.py) scans every `*_api.h` and checks that the matching linkage header contains `<NAME>_TEST` and defines `<NAME>_TEST_API`. Keep compiler-only includes and linkage logic in `<name>.h`. The catalogue supplies the declarations for `ffi.cdef()`; document pointer direction, valid ranges, length units, ownership, lifetime and failure behavior there.
-2. **Stage your own sources.** Add a `sqlite_ext_<name>.bat` hook beside `sqlite_msbuild.bat`. With `USE_EXTRAS=1` the driver runs these hooks. Adapt the download URL, filenames and cache path to your repository and revision. Pass the C source and its `--header` dependencies to [stage_sources.bat](tool/stage_sources.bat) in one call. Use each basename once per build and [include local headers by basename](sqlite_msbuild.md#project-hooks-and-sql-registration). Check its exit status before adding `-D<NAME>_TEST` and `-D<NAME>_BUILD_LIB` to `OPT_XTRA` for `USE_TEST=1`.
+2. **Stage your own sources.** Add a `sqlite_ext_<name>.bat` hook beside `sqlite_msbuild.bat`. With `USE_EXTRAS=1` the driver runs these hooks. Adapt the download URL, filenames and cache path to your repository and revision. Pass the C source and its `--header` dependencies to [stage_sources.bat](tool/stage_sources.bat) in one call. Use each basename once per build and [include local headers by basename](sqlite_msbuild.md#project-hooks-and-sql-registration). The [staged bundler](tool/bundle_staged.tcl) checks that the C sources reach every declared header and expands dependencies in memory. Only the selected C sources are rewritten. Check the return code from `stage_sources.bat` before adding `-D<NAME>_TEST` and `-D<NAME>_BUILD_LIB` to `OPT_XTRA` for `USE_TEST=1`.
 3. **Choose how SQLite uses the component.** Follow the [Alphabet hook](sqlite_ext_alphabet.bat) for a SQL extension. Its `ALPHABET` argument lets the helper validate `sqlite3AlphabetInit` and define `SQLITE_ENABLE_ALPHABET`. Follow the [CTD hook](sqlite_ext_ctd.bat) for plain C. Its `--plain` argument selects copying and include expansion without SQL registration. The driver handles [source order and dispatcher selection](sqlite_msbuild.md#project-hooks-and-sql-registration).
 4. **Verify the result.** Rebuild SQLite, check the [DLL exports](sqlite_msbuild.md#exports-and-packaged-files) and, for a SQL extension, check registration on a new connection. Stage the matching headers, compile the wrapper, then test the C contract and the SQL behavior through their respective interfaces.
 
@@ -375,7 +385,8 @@ The [CTD API catalogue](src/ctd_api.h) documents these contracts. The [fixtures]
 | [msbuild.bat](msbuild.bat) and [pyenv/](pyenv/) | MSVC discovery and verification, plus the Python bootstrap and activation scripts. |
 | [src/](src/) and [tool/](tool/) | Project C sources and declaration catalogues, Tcl preparation scripts and development utilities. |
 | [alphabet/src/alphabet/](alphabet/src/alphabet/) | CFFI builder, CTD demonstration, wrapper introspection and SQLite metadata utilities. |
-| [alphabet/tests/](alphabet/tests/) and [pyproject.toml](pyproject.toml) | pytest suite and Python project configuration. |
+| [alphabet/tests/](alphabet/tests/) and [pyproject.toml](pyproject.toml) | SQL and CFFI tests and Python project configuration. |
+| [tests/](tests/) | [Build hook checks](#check-the-build-hooks) for staging, registration and native MSVC builds. |
 | `out\` (generated) | `cache` holds downloaded inputs, `sqlite` the extracted tree, and `build` the NMAKE working files. Packaged outputs go to `bin`, `include`, `lib\import` and `lib\static`. |
 
 ## Further examples
