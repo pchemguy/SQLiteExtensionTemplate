@@ -20,11 +20,19 @@ if "%SQLITE_ENABLE_ALPHABET%"=="0" (
     exit /b 0
 )
 
-call :ALPHABET_DOWNLOAD || exit /b !ERRORLEVEL!
-call :EXTRA_SRC_THIRD   || exit /b !ERRORLEVEL!
+call :ALPHABET_DOWNLOAD
+if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
+
+call "%TOOLDIR%\stage_sources.bat" "%~nx0" ^
+    ALPHABET "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.c" ^
+    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.h" ^
+    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet_api.h"
+if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
+
+if "%USE_TEST%"=="1" set "OPT_XTRA=%OPT_XTRA% -DALPHABET_TEST -DALPHABET_BUILD_LIB"
 
 echo:
-echo %WARN% Completed SQLite PBLOB preparation.
+echo %WARN% Completed SQLite Alphabet Demo preparation.
 echo --------------------------------------------------------------------------------
 echo:
 
@@ -48,7 +56,7 @@ set "SECTION=ALPHABET_DOWNLOAD"
 
 call :MKDIR__DIR "%CACHEDIR%\SQLiteExtensionTemplate\src" || exit /b !ERRORLEVEL!
 
-set "NAME=PBLOB"
+set "NAME=Alphabet"
 set "DIR_PREFIX=%CACHEDIR%\SQLiteExtensionTemplate\src"
 set "URL_PREFIX=https://raw.githubusercontent.com/pchemguy/SQLiteExtensionTemplate/refs/heads/main/src"
 set MODULES=^
@@ -66,55 +74,6 @@ echo:
 endlocal & exit /b 0
 :: ============================================================================
 :: ============================================================================ ALPHABET_DOWNLOAD END
-
-
-:: ============================================================================ EXTRA_SRC_THIRD BEGIN
-:: ============================================================================
-:EXTRA_SRC_THIRD
-
-set "SECTION=EXTRA_SRC_THIRD"
-
-set "OPT_XTRA=%OPT_XTRA% -DSQLITE_ENABLE_ALPHABET"
-
-if "%USE_TEST%"=="1" (
-    set OPT_XTRA=%OPT_XTRA%  ^
-        -DALPHABET_TEST      ^
-        -DALPHABET_BUILD_LIB
-)
-
-set SOURCES=^
-    "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.c" ^
-    "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.h" ^
-    "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet_api.h"
-
-set MISC_EXT=^
-    "alphabet.c"
-
-echo %INFO% ========== Copy MISC_EXT ===========
-"%TCLSH_CMD%" "%SQLITEDIR%\tool\cp.tcl" %SOURCES% "%TSRC%" || exit /b !ERRORLEVEL!
-
-echo:
-
-echo %INFO% ========== Patch MISC_EXT ===========
-cd /d "%TSRC%"
-"%TCLSH_CMD%" "%TOOLDIR%\patch_sqlite_misc_autoext.tcl" %MISC_EXT% || exit /b !ERRORLEVEL!
-
-echo:
-
-echo %INFO% ========== Bundle MISC_EXT ===========
-"%TCLSH_CMD%" "%TOOLDIR%\bundle_extra_src.tcl" %MISC_EXT% || exit /b !ERRORLEVEL!
-
-echo %INFO% ========== Set EXTRA_SRC for extended SQLite build ===========
-
-set EXTRA_SRC=%EXTRA_SRC% ^
-    ""%TSRC%\alphabet.c""
-
-echo:
-echo %INFO% ~~~~~ %SECTION% ~~~~~
-echo:
-exit /b 0
-:: ============================================================================
-:: ============================================================================ EXTRA_SRC_THIRD END
 
 
 :: ============================================================================ MKDIR__DIR BEGIN
