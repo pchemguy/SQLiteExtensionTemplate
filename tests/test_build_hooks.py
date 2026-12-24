@@ -1,4 +1,4 @@
-"""Exercise both hooks from a local cache, with optional native MSVC builds."""
+"""Check staging with Tcl or Jim, then exercise the hooks and optional native builds on Windows."""
 
 import os
 from pathlib import Path
@@ -9,17 +9,55 @@ import pytest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-pytestmark = pytest.mark.skipif(os.name != "nt", reason="requires Windows CMD")
+requires_cmd = pytest.mark.skipif(os.name != "nt", reason="requires Windows CMD")
 
 
-@pytest.mark.parametrize("alphabet", ["0", "1"])
-@pytest.mark.parametrize("test_exports", ["0", "1"])
-def test_project_hooks(tmp_path, alphabet, test_exports):
+@pytest.fixture
+def tcl():
     jim = ROOT / "out/build/jimsh0.exe"
     tcl = str(jim) if jim.is_file() else shutil.which("tclsh")
     if not tcl:
         pytest.skip("requires SQLite's bootstrap Jim or tclsh")
+    return tcl
 
+
+@pytest.mark.parametrize("name", ["alphabet", "ctd"])
+def test_bundle_preserves_staged_headers(tmp_path, tcl, name):
+    headers = [f"{name}.h", f"{name}_api.h"]
+    root = f"{name}.c"
+    for path in [root, *headers]:
+        shutil.copyfile(ROOT / "src" / path, tmp_path / path)
+    subprocess.run([tcl, ROOT / "tool/bundle_staged.tcl", root, "--headers", *headers],
+                   cwd=tmp_path, check=True, timeout=15)
+    assert f"#define {name.upper()}_API_H" in (tmp_path / root).read_text(encoding="utf-8")
+    for header in headers:
+        assert (tmp_path / header).read_bytes() == (ROOT / "src" / header).read_bytes()
+
+
+@pytest.mark.parametrize("first", ["hook", "dependency"])
+def test_header_tree_shares_hook_ownership(tmp_path, tcl, first):
+    dest = tmp_path / "tsrc"
+    dest.mkdir()
+    tree = tmp_path / "vendor"
+    tree.mkdir()
+    (tree / "detail.h").write_bytes(b"private")
+    public = tmp_path / "vendor.h"
+    public.write_bytes(b"public")
+    tool = [tcl, ROOT / "tool/copy_here.tcl"]
+    pair = [*tool, "--header-tree-to", dest, "--owner", "dependency", public, tree]
+    hook = [*tool, "--files-to", dest, "--owner", "hook", public]
+    one, two = (hook, pair) if first == "hook" else (pair, hook)
+    subprocess.run(one, cwd=tmp_path, check=True, timeout=15)
+    before = {p: p.read_bytes() for p in dest.rglob("*") if p.is_file()}
+    result = subprocess.run(two, cwd=tmp_path, text=True, capture_output=True, timeout=15)
+    assert result.returncode and "conflicting staged source owner" in result.stderr
+    assert {p: p.read_bytes() for p in dest.rglob("*") if p.is_file()} == before
+
+
+@requires_cmd
+@pytest.mark.parametrize("alphabet", ["0", "1"])
+@pytest.mark.parametrize("test_exports", ["0", "1"])
+def test_project_hooks(tmp_path, alphabet, test_exports, tcl):
     target = tmp_path / "tsrc"
     target.mkdir()
     cache = tmp_path / "cache"
@@ -65,8 +103,11 @@ def test_project_hooks(tmp_path, alphabet, test_exports):
     for name in components:
         bundled = (target / f"{name}.c").read_text(encoding="utf-8")
         assert f"#define {name.upper()}_API_H" in bundled
+        for header in (f"{name}.h", f"{name}_api.h"):
+            assert (target / header).read_bytes() == (ROOT / "src" / header).read_bytes()
 
 
+@requires_cmd
 @pytest.mark.skipif(os.environ.get("SQLITE_TEST_PLAIN_BUILD") != "1",
                     reason="set SQLITE_TEST_PLAIN_BUILD=1 in an MSVC developer prompt")
 @pytest.mark.parametrize("alphabet,test", [("0", "1"), ("1", "1"), ("1", "0")])
