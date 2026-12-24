@@ -141,11 +141,15 @@ The patcher adapts recognized loadable initializers for core use, preserves prev
 | [sqlite_ext_alphabet.bat](sqlite_ext_alphabet.bat) | Stages `ALPHABET "alphabet.c"`. The helper checks `sqlite3AlphabetInit`, defines `SQLITE_ENABLE_ALPHABET` and adds `alphabet.c` to `EXTRA_SRC`. | Defines `ALPHABET_TEST` and `ALPHABET_BUILD_LIB` to export the `ab_*` helpers. |
 | [sqlite_ext_ctd.bat](sqlite_ext_ctd.bat) | Stages `--plain "ctd.c"`. The helper bundles CTD without calling the initializer patcher and adds its path to `PLAIN_SRC`. | Defines `CTD_TEST` and `CTD_BUILD_LIB` to export the `ctd_*` interface. |
 
-Both hooks pass their two headers as `--header` pairs. The helper reserves all three basenames under the hook’s name before copying. Only C source files enter the amalgamation list. Passing `ctd.c` as a guarded source would stop the build with `no supported initializer definition`.
+Both hooks pass their two headers as `--header` pairs. Guarded and plain roots must be `.c` files. Within each driver run the helper rejects duplicate basenames and conflicting roles before copying, including across calls by the same hook. The helper reserves all three basenames under the hook’s name before copying. Only C source files enter the amalgamation list. Passing `ctd.c` as a guarded source would stop the build with `no supported initializer definition`.
+
+The helper flattens paths to basenames. Include `src\ctd.h` as `#include "ctd.h"`. Supply all transitive local includes in the same call. [The staged header check](tool/bundle_staged.tcl) requires every declared header to be reachable from a C root. A later hook cannot supply a missing header to an already bundled file. Compiler-provided headers stay undeclared.
 
 With `SQLITE_EXTRA=1` the stock stage places `misc_ext_init.c` after the 15 stock sources in `EXTRA_SRC`. With the template preset the driver prepends the dispatcher to `alphabet.c` after the hooks return. Both builds define `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit` and make [`SQLITE_AUTOEXT_LIST`](README.md#generated-extension-list) visible to the project sources. On each connection Alphabet registers `alpha_string()`, `letters` and `digits`.
 
 The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. To check both hooks offline on Windows, run `python -m pytest tests\test_build_hooks.py` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The tests use a temporary cache populated from this checkout.
+
+To exercise native builds as well, use a matching MSVC developer prompt, a space-free temporary directory and the cached `out\cache\sqlite.zip`. Set `SQLITE_TEST_PLAIN_BUILD=1` and rerun `python -m pytest tests\test_build_hooks.py`. The three additional cases build CTD alone, both components with test exports, and a production configuration. They check the packaged DLL, the generated DEF, SQL registration and the test API through import and static clients.
 
 ### Building local source edits
 

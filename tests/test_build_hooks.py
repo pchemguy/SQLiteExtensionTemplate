@@ -1,4 +1,4 @@
-"""Exercise both hooks from a local cache without downloads, NMake or CFFI."""
+"""Exercise both hooks from a local cache, with optional native MSVC builds."""
 
 import os
 from pathlib import Path
@@ -65,3 +65,51 @@ def test_project_hooks(tmp_path, alphabet, test_exports):
     for name in components:
         bundled = (target / f"{name}.c").read_text(encoding="utf-8")
         assert f"#define {name.upper()}_API_H" in bundled
+
+
+@pytest.mark.skipif(os.environ.get("SQLITE_TEST_PLAIN_BUILD") != "1",
+                    reason="set SQLITE_TEST_PLAIN_BUILD=1 in an MSVC developer prompt")
+@pytest.mark.parametrize("alphabet,test", [("0", "1"), ("1", "1"), ("1", "0")])
+def test_native_ctd(tmp_path, alphabet, test):
+    """Build the actual hooks from local files and check test and production DLLs."""
+    assert " " not in str(tmp_path), "select a space-free --basetemp"
+    root = tmp_path / "native"
+    cache = root / "out/cache"
+    cache.mkdir(parents=True)
+    shutil.copy2(ROOT / "out/cache/sqlite.zip", cache)
+    shutil.copytree(ROOT / "src", cache / "SQLiteExtensionTemplate/src")
+    shutil.copytree(ROOT / "tool", root / "tool")
+    for name in ("sqlite_msbuild.bat", "msbuild.bat", "download_file.bat", "extract_archive.bat",
+                 "sqlite_ext_alphabet.bat", "sqlite_ext_ctd.bat"):
+        shutil.copy2(ROOT / name, root)
+    env = dict(os.environ, USE_ICU="0", USE_ZLIB="0", SQLITE_EXTRA="0", USE_EXTRAS="1",
+               USE_TEST=test, SQLITE_ENABLE_ALPHABET=alphabet)
+    env.pop("TLIBS", None)
+    subprocess.run([env["COMSPEC"], "/d", "/c", "sqlite_msbuild.bat"],
+                   cwd=root, env=env, timeout=360, check=True)
+    out = root / "out"
+    registry = out / "build/tsrc/misc_ext_init.c"
+    assert registry.exists() == (alphabet == "1")
+    generated = (out / "build/sqlite3.c").read_bytes()
+    assert generated.count(b"Begin EXTRA_SRC file ") == (3 if alphabet == "1" else 1)
+    if registry.exists():
+        assert "ctd" not in registry.read_text().lower()
+    exports = subprocess.check_output(["dumpbin", "/nologo", "/exports", out / "bin/sqlite3.dll"],
+                                      text=True, timeout=30)
+    definitions = (out / "lib/import/sqlite3.def").read_text().split()
+    for name, present in (("sqlite3_open", True), ("ctd_add", test == "1"),
+                          ("ab_utf8_length", test == "1" and alphabet == "1")):
+        assert (name in definitions) == present
+        assert (name in exports.split()) == present
+    query = ("SELECT sqlite_compileoption_used('EXTRA_AUTOEXT'),"
+             "(SELECT count(*) FROM pragma_function_list WHERE name='alpha_string')")
+    actual = subprocess.check_output([out / "bin/sqlite3.exe", "-batch", "-init", "NUL", ":memory:", query],
+                                     text=True, timeout=30)
+    assert actual.strip() == ("1|3" if alphabet == "1" else "0|0")
+    if test == "1":
+        (root / "caller.c").write_text("int ctd_add(int,int);\nint main(void){return ctd_add(20,22)!=42;}\n")
+        for kind, file in (("import", "sqlite3.lib"), ("static", "libsqlite3.lib")):
+            client = out / "bin" / f"ctd-{kind}.exe"
+            subprocess.run(["cl", "/nologo", "/MT", "caller.c", out / "lib" / kind / file, f"/Fe{client}"],
+                           cwd=root, env=env, check=True, timeout=60)
+            subprocess.run([client], check=True, timeout=30)
