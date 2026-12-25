@@ -46,7 +46,7 @@ call pyenv\Anaconda.bat
 call pyenv\conda_far.bat /batch
 ```
 
-The bootstrap creates `pyenv\Anaconda` and reuses it when its `python.exe` exists. Before activation, `pyenv\msbuild.bat` checks the local MSYS linker independently of `conda_far.bat`. Without the launcher’s `__CONDA_PREFIX` marker, a dormant conflict produces a warning. With the marker, a path mismatch stops the build before any rename. The launcher verifies the effective tools again after activation and sets `DISTUTILS_USE_SDK=1` for setuptools. Set SQLite build switches after activation. [Linker checks and recovery](sqlite_msbuild.md#environment-and-tool-checks)
+The bootstrap creates `pyenv\Anaconda` and reuses it when its `python.exe` exists. Before activation, `pyenv\msbuild.bat` checks the local MSYS linker independently of `conda_far.bat`. Without the launcher’s `__CONDA_PREFIX` marker, a dormant conflict produces a warning. With the marker, a path mismatch stops the build before any rename. The launcher calls the helper once before activation and sets `DISTUTILS_USE_SDK=1` for setuptools after successful verification. Set SQLite build switches after activation. [Linker checks and recovery](sqlite_msbuild.md#environment-and-tool-checks)
 
 ### Choose a test build
 
@@ -223,7 +223,7 @@ The default pytest configuration selects `alphabet/tests`. After building the wr
 python -m pytest -rs alphabet/tests tests
 ```
 
-Run `python -m pytest -rs tests` for the infrastructure checks alone. The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They cover header preservation, source ownership, package collection and rollback. Windows tests exercise the batch hooks and linker checks. Linux tests compile CTD with hidden visibility and check all four library filename and SONAME pairs.
+Run `python -m pytest -rs tests` for the infrastructure checks alone. The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They cover header preservation, source ownership and rollback in the standalone Tcl collector. Windows tests exercise the batch hooks and linker checks. Linux tests compile CTD with hidden visibility and check all four library filename and SONAME pairs.
 
 ### Native integration checks
 
