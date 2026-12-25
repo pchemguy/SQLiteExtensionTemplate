@@ -58,7 +58,8 @@
 #      define CTD_TEST_DATA_API extern
 #    endif
 
-#    define CTD_TEST_DATA_DEF
+/* SQLITE_CORE omits the public data declarations. Export the definitions too. */
+#    define CTD_TEST_DATA_DEF CTD_TEST_API
 
 #  elif defined(CTD_USE_LIB)
 

@@ -77,7 +77,9 @@ When `VSINSTALLDIR` is set, the helper verifies the active developer environment
 
 The helper checks `VisualStudioVersion`, the `VCINSTALLDIR` directory and `VSCMD_ARG_TGT_ARCH` (`x86` or `x64`). It resolves `nmake.exe`, `cl.exe`, `link.exe`, `lib.exe`, `dumpbin.exe` and `curl.exe`, and checks for `%windir%\System32\tar.exe`. An external `tclsh.exe` is optional. The harness uses SQLite's `out\build\jimsh0.exe` for copying, patching and bundling sources. It leaves `NO_TCL` and `WITHOUT_JIMSH` to the makefile or calling environment.
 
-The linker check examines `link.exe /?` for the Microsoft linker signature. A different directory from `cl.exe` triggers a warning. If a non-Microsoft `link.exe` resolves from a managed Conda `<prefix>\Library\usr\bin` and the matching `<prefix>.bat` exists, the helper renames it to `link_.exe`. It then resolves both tools again and requires the Microsoft linker beside `cl.exe`. For other collisions, correct `PATH` and use `where.exe cl.exe` and `where.exe link.exe` to inspect resolution. [MSVC environment helper](msbuild.bat)
+The [MSVC helper](msbuild.bat) checks the Microsoft signature in `link.exe /?` and compares the linker directory with the active `cl.exe` directory. Before activation, it looks for `<name>.bat` and `<name>\Library\usr\bin\link.exe` beside the script, independently of the working directory and the launcher. With a working Microsoft linker and no `__CONDA_PREFIX`, it warns about the local MSYS file and leaves it alone. Only `conda_far.bat` sets `__CONDA_PREFIX`. If the linker path under that prefix differs from the independently detected path, verification fails before any rename.
+
+If a non-Microsoft linker is already active, its resolved path is the candidate. Without the launcher marker, automatic recovery requires the active `CONDA_PREFIX`, its matching bootstrap script and its exact MSYS linker path. An unmanaged collision fails. The helper preserves any existing `link_.exe` by choosing `link_1.exe`, `link_2.exe` and so on. After a rename it resolves both tools again and requires the Microsoft linker beside `cl.exe`. The launcher repeats the check after activation. Use `where.exe cl.exe` and `where.exe link.exe` to inspect resolution.
 
 With `USE_ICU=1` the helper also checks `CONDA_PREFIX` and uses `dumpbin /headers` on each versioned `icuuc*.dll` in `%CONDA_PREFIX%\Library\bin`. It requires at least one matching DLL and the selected PE machine type (`14C` for x86, `8664` for x64). This check runs on **every** ICU build, including one with an existing staged ICU tree.
 
@@ -88,13 +90,13 @@ The project root is the directory containing `sqlite_msbuild.bat`. The harness l
 | Input | Source on first use | Reuse condition |
 | --- | --- | --- |
 | SQLite | [SQLite source-tree ZIP](https://sqlite.org/src/zip/sqlite.zip) | `out\cache\sqlite.zip` is reused. `out\sqlite\Makefile.msc` marks the extracted source tree. |
-| zlib | [Latest madler/zlib release](https://github.com/madler/zlib/releases/latest) | `out\cache\zlib.tar.gz` skips release discovery and download. `out\sqlite\compat\zlib\win32\Makefile.msc` marks extraction, and `zlib1.dll` in that zlib root skips compilation. |
-| Alphabet and CTD | The hooks fetch their `.c`, `.h` and `_api.h` files from this repository's [main branch](https://github.com/pchemguy/SQLiteExtensionTemplate/tree/main/src) via `raw.githubusercontent.com`. | Each existing file under `out\cache\SQLiteExtensionTemplate\src` is reused individually. |
+| zlib | [Current zlib source archive](https://zlib.net/current/zlib.tar.gz) | `out\cache\zlib.tar.gz` skips download. `out\sqlite\compat\zlib\win32\Makefile.msc` marks extraction, and `zlib1.dll` in that zlib root skips the driver's explicit compilation. |
+| Alphabet and CTD | The hooks use the checkout's `src\` directory. If copied without that directory, they fetch missing component files from [main](https://github.com/pchemguy/SQLiteExtensionTemplate/tree/main/src). | Only the standalone hooks use `out\cache\SQLiteExtensionTemplate\src` and reuse each cached file individually. |
 | ICU | The active Conda prefix's `Library` directory | A marked and validated `out\sqlite\compat\icu` tree is reused for the selected architecture. |
 
-For a missing file, the downloader follows redirects, retries with curl, and writes to a sibling `.part`. It checks the final HTTP status for `200` and rejects a `text/html` response before renaming the file into place. Existing files bypass these checks. Response headers go to a sibling `.log` and the final status and media type to `<target>.response.log`. The extraction helper uses the Windows system tar and skips extraction when the specified marker exists. [Download helper](download_file.bat) · [Extraction helper](extract_archive.bat)
+The [downloader](download_file.bat) follows redirects, retries with curl and writes a missing file to a sibling `.part`. It parses the final response in the sibling header `.log`, requires HTTP `200` and a content type, and rejects `text/html` before renaming the download. Existing files bypass these checks. The [extraction helper](extract_archive.bat) uses the Windows system tar and skips extraction when the specified marker exists.
 
-For zlib, the harness saves the effective `releases/latest` URL in `out\cache\zlib-release-url.txt`, validates the dotted numeric tag, and downloads `releases/download/v<version>/zlib-<version>.tar.gz`. It expects one versioned archive root containing `win32\Makefile.msc`, renames that root to `compat\zlib`, and runs SQLite's NMAKE `zlib` target with `ZLIBLIB=all` when the DLL is missing.
+The [zlib download step](sqlite_msbuild.bat) requests `https://zlib.net/current/zlib.tar.gz` directly. The driver expects one versioned archive root containing `win32\Makefile.msc`, renames that root to `compat\zlib` and runs SQLite's NMAKE `zlib` target with `ZLIBLIB=all` when the DLL is missing.
 
 ### Conda ICU staging
 
@@ -108,7 +110,7 @@ Validation requires exactly one versioned common DLL (`icuuc<N>.dll`), matching 
 2. From `out\build` it invokes `nmake` on `.target_source`. SQLite prepares `tsrc` and its Jim Tcl interpreter. All extension transformations below operate on staged files.
 3. With `SQLITE_EXTRA=1` the stock stage copies the selected SQLite modules to `tsrc`. It runs the patcher and bundler and appends the prepared C files and `misc_ext_init.c` to `EXTRA_SRC`.
 4. With `USE_EXTRAS=1` the driver calls the project hooks. Both use [stage_sources.bat](tool/stage_sources.bat) to copy their sources and headers into `tsrc` and expand local includes. Only Alphabet needs the initializer patcher.
-5. NMAKE builds `sqlite3.def` and its prerequisite `libsqlite3.lib`. The harness replaces the definition file, runs the requested NMAKE target with the assembled `EXTRA_SRC`, regenerates `sqlite3.lib`, and collects the available artifacts.
+5. NMAKE builds `sqlite3.def` and its prerequisite `libsqlite3.lib`. The harness replaces the definition file, runs the requested NMAKE target with the assembled `EXTRA_SRC`, regenerates `sqlite3.lib`, and verifies the package for the selected targets.
 
 ### SQLite options and stock modules
 
@@ -149,34 +151,38 @@ For a custom dependency with a public header and a companion directory, [`copy_h
 
 With `SQLITE_EXTRA=1` the stock stage places `misc_ext_init.c` after the 15 stock sources in `EXTRA_SRC`. With the template preset the driver prepends the dispatcher to `alphabet.c` after the hooks return. Both builds define `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit` and make [`SQLITE_AUTOEXT_LIST`](README.md#generated-extension-list) visible to the project sources. On each connection Alphabet registers `alpha_string()`, `letters` and `digits`.
 
-The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. Run `python -m pytest tests\test_build_hooks.py` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The portable tests verify header preservation and ownership in both registration orders. On Windows the suite also runs both hooks offline using a temporary cache populated from this checkout.
+The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. Run `python -m pytest tests` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The portable tests verify header preservation, source ownership, collection and rollback. Windows tests exercise local sources with stale cached files, standalone hooks with a seeded cache and linker recovery in disposable directories.
 
-To exercise native builds as well, use a matching MSVC developer prompt, a space-free temporary directory and the cached `out\cache\sqlite.zip`. Set `SQLITE_TEST_PLAIN_BUILD=1` and rerun `python -m pytest tests\test_build_hooks.py`. The three additional cases build CTD alone, both components with test exports, and a production configuration. They check the packaged DLL, the generated DEF, SQL registration and the test API through import and static clients.
+For native integration, use a matching MSVC developer prompt, a space-free temporary directory and cached `out\cache\sqlite.zip` and `out\cache\zlib.tar.gz`. Set `SQLITE_TEST_PLAIN_BUILD=1` and run `python -m pytest -rs -s tests\test_build_hooks.py`. Four cases build CTD alone, both components with test exports, stock plus project extensions and a production configuration. The checks cover DLL and DEF exports, dispatcher selection, SQL registration, import and static clients, the compiled wrapper, CTD data and callbacks. The test subprocess preloads a disposable DLL copy and verifies rejection of a different build.
 
 ### Building local source edits
 
-On a branch or working tree, the checked-in `src\` and the cache can differ. To build local changes, copy the originals into the hook cache before running the harness. The following commands are for an interactive CMD at the repository root. In a batch file use `%%F` for the loop variable.
+A template checkout stages each enabled component directly from `src\`. Missing local sources or headers fail the build. The hooks never fill a gap in a local component from the cache. Move the previous `out\build` aside before rebuilding changed inputs so NMAKE regenerates the amalgamation and objects. Rebuild the CFFI wrapper from the same checkout.
+
+For a separate harness with only the two hooks and no sibling `src\`, the existing download cache remains available. To seed it with all six files from a local template checkout, run these commands from that checkout and set `HARNESS` to the destination first.
 
 ```cmd
-if not exist "out\cache\SQLiteExtensionTemplate\src" mkdir "out\cache\SQLiteExtensionTemplate\src"
-for %F in (alphabet.c alphabet.h alphabet_api.h ctd.c ctd.h ctd_api.h) do copy /y "src\%F" "out\cache\SQLiteExtensionTemplate\src\"
+if not exist "%HARNESS%\out\cache\SQLiteExtensionTemplate\src" mkdir "%HARNESS%\out\cache\SQLiteExtensionTemplate\src"
+for %F in (alphabet.c alphabet.h alphabet_api.h ctd.c ctd.h ctd_api.h) do copy /y "src\%F" "%HARNESS%\out\cache\SQLiteExtensionTemplate\src\"
 ```
 
-Move the previous `out\build` aside before rebuilding so NMAKE regenerates the amalgamation and objects with these inputs. Simply deleting the hook cache downloads from `main` again. The CFFI builder reads the checkout's `src\*_api.h`, so keeping both sides on the same revision matters when declarations change.
+In a batch file use `%%F` for the loop variable. Deleting this standalone cache restores downloads from `main`.
 
 ## Exports and packaged files
 
-The harness starts a new `sqlite3.def` with `EXPORTS`. It filters `dumpbin /linkermember:2 libsqlite3.lib` for names with an alphanumeric prefix followed by `_`, sorts the names from `exports.txt` and appends them to the definition file. This covers names such as `sqlite3_open`, `ab_utf8_length` and `ctd_version` in an undecorated listing. The filter does not match a leading underscore. Check the definition file and the DLL's export table when using x86 symbol decoration. After the final NMAKE invocation, `lib /def:… /machine:%VSCMD_ARG_TGT_ARCH%` creates the import library for the selected architecture.
+The driver captures `dumpbin /linkermember:2 libsqlite3.lib` in `exports.txt`. The [DEF generator](tool/generate_exports.tcl) accepts names matching `[A-Za-z0-9]+_[A-Za-z0-9_]*` or `sqlite3[0-9A-Za-z]+Init`. It strips an optional leading underscore and a numeric `@N` suffix for x86, sorts and deduplicates case-sensitively, and requires `sqlite3_open`. For example, `_ctd_add@8`, `_ctd_numeric_epsilon` and `_sqlite3AlphabetInit` become `ctd_add`, `ctd_numeric_epsilon` and `sqlite3AlphabetInit`. The driver replaces `sqlite3.def` only after successful output of the `EXPORTS` header and symbol list. After the final NMAKE invocation, `lib /def:… /machine:%VSCMD_ARG_TGT_ARCH%` creates the import library. Verify the actual DLL exports for the target architecture.
 
 | Destination | Files placed there |
 | --- | --- |
 | `out\build` | NMAKE working directory shared by all configurations. Contains `tsrc`, the generated `sqlite3.c`, build tools and intermediates. |
 | `out\bin` | `sqlite3.exe` and `sqlite3.dll` when built, staged `icu*.dll` with ICU, and `zlib1.dll` when available and enabled. |
-| `out\include` | Generated `out\build\sqlite3*.h`, including `sqlite3.h` and `sqlite3ext.h` for a normal full build. Project headers for CFFI come from the checkout's `src\`. |
+| `out\include` | Generated `sqlite3.h`, `sqlite3ext.h` and `sqlite3session.h`. Project headers for CFFI come from the checkout's `src\`. |
 | `out\lib\import` | `sqlite3.def` and `sqlite3.lib`. Link against this import library to call the shared `sqlite3.dll`. |
 | `out\lib\static` | `libsqlite3.lib` for consumers that link SQLite statically. |
 
-Collection first deletes existing files in `out\bin`. It leaves the include and library directories in place and copies available build products. Most build stages propagate errors, but the collector returns success even when a copy fails or a named target produces only a subset. Check the actual files needed by the consumer.
+The [collector](tool/collect_artifacts.tcl) requires the static library, DEF, import library and `sqlite3.h`, `sqlite3ext.h` and `sqlite3session.h`. The default build, `core` and `all` require both the DLL and the shell. An explicit `dll` or `sqlite3.dll` target requires the DLL alone in addition to the common files. The `shell` and `sqlite3.exe` targets select the shell. Other explicit targets publish the common files. ICU builds require matching common, data and internationalization DLLs. The collector copies `zlib1.dll` when enabled and still present after the upstream static rebuild.
+
+The driver returns a failure for missing or empty required files, failed copies or failed installation. Collection stages and checks byte counts before replacement, rolls back a failed installation and reports any backup it cannot restore. A successful partial build removes omitted managed binaries, including an old shell or DLL. Unrelated files remain in place. A failed build can leave the previous package available, so check the exit status before using it.
 
 To verify either build that includes Alphabet, check the C exports, the dispatcher option and Alphabet’s registered arities. Run these commands in an active MSVC shell.
 
@@ -202,10 +208,10 @@ sqlite_msbuild.bat env
 
 | What changed | State to refresh |
 | --- | --- |
-| Options, test exports or project sources | Start with a fresh `out\build`. For local source changes, update the hook cache first. |
+| Options, test exports or project sources | Start with a fresh `out\build`. Refresh the component cache only for standalone hooks. |
 | Architecture | Use a fresh build and matching zlib and ICU trees. Moving the whole `out` aside also isolates packaged libraries and headers. |
 | SQLite or zlib version | Refresh both the cached archive and its extracted tree, then rebuild. `out\sqlite` also contains the staged dependencies under `compat`. |
 | Conda ICU version or incomplete staging | Move `out\sqlite\compat\icu` aside to restage. Inspect and move aside any leftover `icu.stage` before retrying. |
-| All inputs and outputs | Move `out` aside. A fresh run resolves the current SQLite snapshot, zlib release and project `main` sources again. |
+| All inputs and outputs | Move `out` aside. A fresh run obtains the current SQLite snapshot and zlib archive and uses the checkout's project sources. |
 
 The harness removes old `out\stdout.log` and `out\stderr.log` at startup. Normal diagnostics go to the console, and download logs live next to the cached files. Define `NO_COLOR` or `NOCOLOR` for plain status labels. For repeatable builds, retain the exact source archives and project inputs and record the Conda ICU version, architecture and switches. The download cache checks for presence and does not pin revisions or verify file hashes.
