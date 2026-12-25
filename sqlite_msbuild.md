@@ -153,7 +153,7 @@ For a custom dependency with a public header and a companion directory, [`copy_h
 
 With `SQLITE_EXTRA=1` the stock stage places `misc_ext_init.c` after the 15 stock sources in `EXTRA_SRC`. With the template preset the driver prepends the dispatcher to `alphabet.c` after the hooks return. Both builds define `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit` and make [`SQLITE_AUTOEXT_LIST`](README.md#generated-extension-list) visible to the project sources. On each connection Alphabet registers `alpha_string()`, `letters` and `digits`.
 
-The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. Run `python -m pytest tests` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The portable tests verify header preservation, source ownership and rollback in the standalone Tcl collector. Windows tests exercise local sources with stale cached files, standalone hooks with a seeded cache and linker recovery in disposable directories.
+The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. Run `python -m pytest tests` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The portable tests verify staged header preservation, source ownership conflicts and decorated export names. Windows tests exercise local sources with stale cached files, standalone hooks with a seeded cache and linker recovery in disposable directories.
 
 For native integration, use a matching MSVC developer prompt, a space-free temporary directory and cached `out\cache\sqlite.zip` and `out\cache\zlib.tar.gz`. Set `SQLITE_TEST_PLAIN_BUILD=1` and run `python -m pytest -rs -s tests\test_build_hooks.py`. Four cases build CTD alone, both components with test exports, stock plus project extensions and a production configuration. The checks cover DLL and DEF exports, dispatcher selection, SQL registration, import and static clients, the compiled wrapper, CTD data and callbacks. The test subprocess preloads a disposable DLL copy and verifies rejection of a different build.
 
@@ -182,9 +182,7 @@ The driver captures `dumpbin /linkermember:2 libsqlite3.lib` in `exports.txt`. T
 | `out\lib\import` | `sqlite3.def` and `sqlite3.lib`. Link against this import library to call the shared `sqlite3.dll`. |
 | `out\lib\static` | `libsqlite3.lib` for consumers that link SQLite statically. |
 
-Collection first deletes existing files in `out\bin`. It leaves the include and library directories in place and copies available build products. Most build stages propagate errors, but the collector returns success even when a copy fails or a named target produces only a subset. Check the actual files needed by the consumer.
-
-The [standalone Tcl collector](tool/collect_artifacts.tcl) has its own [tests](tests/test_msvc_artifacts.py). The driver uses its inline `:COLLECT_BINARIES` routine.
+The driver's inline `:COLLECT_BINARIES` routine first deletes existing files in `out\bin`. It leaves the include and library directories in place and copies available build products. Most build stages propagate errors, but the collector returns success even when a copy fails or a named target produces only a subset. Check the actual files needed by the consumer.
 
 To verify either build that includes Alphabet, check the C exports, the dispatcher option and Alphabet’s registered arities. Run these commands in an active MSVC shell.
 

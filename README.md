@@ -223,7 +223,7 @@ The default pytest configuration selects `alphabet/tests`. After building the wr
 python -m pytest -rs alphabet/tests tests
 ```
 
-Run `python -m pytest -rs tests` for the infrastructure checks alone. The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They cover header preservation, source ownership and rollback in the standalone Tcl collector. Windows tests exercise the batch hooks and linker checks. Linux tests compile CTD with hidden visibility and check all four library filename and SONAME pairs.
+Run `python -m pytest -rs tests` for the infrastructure checks alone. The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They cover staged header preservation, source ownership conflicts and decorated export names. Windows tests exercise the batch hooks and linker checks. Linux tests compile CTD with hidden visibility and check all four library filename and SONAME pairs.
 
 ### Native integration checks
 
