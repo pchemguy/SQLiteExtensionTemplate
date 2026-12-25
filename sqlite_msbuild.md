@@ -77,9 +77,13 @@ When `VSINSTALLDIR` is set, the helper verifies the active developer environment
 
 The helper checks `VisualStudioVersion`, the `VCINSTALLDIR` directory and `VSCMD_ARG_TGT_ARCH` (`x86` or `x64`). It resolves `nmake.exe`, `cl.exe`, `link.exe`, `lib.exe`, `dumpbin.exe` and `curl.exe`. An external `tclsh.exe` is optional. The harness uses SQLite's `out\build\jimsh0.exe` for copying, patching and bundling sources. It leaves `NO_TCL` and `WITHOUT_JIMSH` to the makefile or calling environment.
 
-The [MSVC helper](msbuild.bat) requires the Microsoft linker beside the active `cl.exe`. Before activation it checks for a local `<name>.bat` and `<name>\Library\usr\bin\link.exe` beside the helper, independently of the caller's working directory and the launcher. When the current linker is valid and `__CONDA_PREFIX` is absent, a dormant local conflict produces a warning and leaves the file untouched. Only `conda_far.bat` sets `__CONDA_PREFIX`. When set, the complete linker path under that prefix must match the detected path before repair. A mismatch reports both paths and stops the build.
+[sqlite_msbuild.bat](sqlite_msbuild.bat) calls the [root helper](msbuild.bat). Before activating Conda, [conda_far.bat](pyenv/conda_far.bat) calls [pyenv/msbuild.bat](pyenv/msbuild.bat). Both helpers require the Microsoft linker beside the active `cl.exe`.
 
-If a conflicting linker is already on `PATH`, the helper checks the resolved executable. Without the launcher marker, recovery requires the exact `Library\usr\bin\link.exe` of the active `CONDA_PREFIX` and its matching bootstrap script beside the helper or in its `pyenv` directory. Other collisions fail without a rename.
+Each helper checks its own directory for a bootstrap script `<name>.bat` and a matching `<name>\Library\usr\bin\link.exe`. This search is independent of the working directory and `__CONDA_PREFIX`. The root helper does not descend into `pyenv`. The helper in `pyenv` finds the bundled `Anaconda` installation beside `Anaconda.bat`.
+
+Only `conda_far.bat` sets `__CONDA_PREFIX`. With this marker, the complete linker path under the selected prefix must match the detected path before repair. A mismatch reports both paths and stops the build.
+
+Without the marker, the helper warns about a dormant local conflict and leaves the file untouched when the Microsoft linker is active. If a conflicting linker takes precedence on `PATH`, its full path must match the local linker discovered by the invoked helper. Otherwise the build stops without renaming any files.
 
 Repair deletes any existing `link_.exe` and renames the validated `link.exe` to `link_.exe`. The helper then resolves `link.exe` again and checks its directory and Microsoft signature. Use `where.exe cl.exe` and `where.exe link.exe` to inspect resolution.
 
@@ -153,7 +157,7 @@ For a custom dependency with a public header and a companion directory, [`copy_h
 
 With `SQLITE_EXTRA=1` the stock stage places `misc_ext_init.c` after the 15 stock sources in `EXTRA_SRC`. With the template preset the driver prepends the dispatcher to `alphabet.c` after the hooks return. Both builds define `SQLITE_EXTRA_AUTOEXT=sqlite3ExtraAutoExtInit` and make [`SQLITE_AUTOEXT_LIST`](README.md#generated-extension-list) visible to the project sources. On each connection Alphabet registers `alpha_string()`, `letters` and `digits`.
 
-The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. Run `python -m pytest tests` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The portable tests verify staged header preservation, source ownership conflicts and decorated export names. Windows tests exercise local sources with stale cached files, standalone hooks with a seeded cache and linker recovery in disposable directories.
+The driver appends `PLAIN_SRC` to `EXTRA_SRC` last. If both the stock stage and Alphabet are disabled, CTD alone needs no dispatcher. Run `python -m pytest tests` with the built `out\build\jimsh0.exe` or with `tclsh` on `PATH`. The portable tests verify staged header preservation, source ownership conflicts and decorated export names. Windows tests exercise local sources with stale cached files, standalone hooks with a seeded cache and linker recovery with both helpers in disposable directories.
 
 For native integration, use a matching MSVC developer prompt, a space-free temporary directory and cached `out\cache\sqlite.zip` and `out\cache\zlib.tar.gz`. Set `SQLITE_TEST_PLAIN_BUILD=1` and run `python -m pytest -rs -s tests\test_build_hooks.py`. Four cases build CTD alone, both components with test exports, stock plus project extensions and a production configuration. The checks cover DLL and DEF exports, dispatcher selection, SQL registration, import and static clients, the compiled wrapper, CTD data and callbacks. The test subprocess preloads a disposable DLL copy and verifies rejection of a different build.
 
