@@ -27,6 +27,7 @@ import subprocess
 import re
 from pathlib import Path
 import shutil
+from tempfile import TemporaryDirectory
 
 from cffi import FFI
 
@@ -275,7 +276,7 @@ class Config:
     def get_libraries(self, *extra_libraries: str) -> list[str]:
         """Return library names to link into the generated wrapper.
 
-        On Linux, link the exact runtime filename staged by :meth:`copy_bin`.
+        On Linux, link the versioned copy staged by :meth:`copy_bin`.
         On Windows, all `*.lib` files in :attr:`repo_libimport` are discovered
         in deterministic filename order and added using their stem names.
         Explicitly supplied libraries are then appended.
@@ -301,7 +302,7 @@ class Config:
         import_lib_dir = self.repo_libimport
 
         if sys.platform == "linux":
-            # GNU ld accepts -l:filename without a separate linker symlink.
+            # GNU ld accepts -l:filename for the staged copy.
             libraries.append(":libsqlite3.so.0")
         elif import_lib_dir.is_dir():
             libraries.extend(
@@ -462,10 +463,23 @@ class Config:
 
         return "\n\n".join(declarations)
 
+    def _stage_linux_sqlite(self, source: Path) -> None:
+        """Keep both supported SONAMEs bound to one relocatable library."""
+        # The linker records the embedded SONAME even when given another
+        # filename. Replace old links without writing through their targets.
+        with TemporaryDirectory(dir=self.prefix) as stage:
+            runtime = Path(stage) / "libsqlite3.so.0"
+            alias = Path(stage) / "libsqlite3.so"
+            shutil.copy2(source, runtime)
+            alias.symlink_to(runtime.name)
+            runtime.replace(self.prefix / runtime.name)
+            alias.replace(self.prefix / alias.name)
+
     def copy_bin(self) -> None:
         """Copy staged runtime binaries into the wrapper package directory.
 
-        On Linux, stage the SQLite test library under its runtime name.
+        On Linux, stage the SQLite test library as `libsqlite3.so.0` with
+        a relative `libsqlite3.so` symlink for unversioned SONAMEs.
         On Windows, the contents of :attr:`repo_bin` are copied directly into
         :attr:`prefix`. Existing files are overwritten and existing
         subdirectories are merged.
@@ -478,7 +492,7 @@ class Config:
                 for name in ("libsqlite3.so.0", "libsqlite3.so"):
                     source = directory / name
                     if source.is_file():
-                        shutil.copy2(source, self.prefix / "libsqlite3.so.0")
+                        self._stage_linux_sqlite(source)
                         return
             raise FileNotFoundError(
                 f"Missing SQLite test library under {self.repo_root / 'out'}: "

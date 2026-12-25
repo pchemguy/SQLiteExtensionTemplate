@@ -177,7 +177,9 @@ With either documented test build, run the entire suite.
 python -m pytest alphabet\tests
 ```
 
-On Linux, `python alphabet/src/alphabet/build_wrapper.py` requires a prebuilt SQLite library exporting both test APIs and the matching SQLite headers in `out/include`. The builder looks for `libsqlite3.so.0` or `libsqlite3.so` in `out/lib`, `out/bin`, then `out/lib/import`. It stages `libsqlite3.so.0` beside the wrapper and links against that copy. Python's `sqlite3` must also use the test build for SQL tests. Run the [builder checks](tests/test_build_wrapper.py) separately with `python -m pytest tests/test_build_wrapper.py`.
+On Linux, `python alphabet/src/alphabet/build_wrapper.py` requires a prebuilt SQLite library exporting both test APIs and the matching SQLite headers in `out/include`. The builder looks for `libsqlite3.so.0` or `libsqlite3.so` in `out/lib`, `out/bin`, then `out/lib/import`. Python's `sqlite3` must also use the test build for SQL tests.
+
+The builder links against a copy named `libsqlite3.so.0` beside the wrapper. The linker records the library's embedded name (SONAME) when present, so the builder also creates a relative symlink named `libsqlite3.so`. Both names resolve to the same file. Preserve the symlink when copying the package. Run the [builder checks](tests/test_build_wrapper.py) separately with `python -m pytest tests/test_build_wrapper.py`.
 
 ### Run pytest from a staged directory
 
