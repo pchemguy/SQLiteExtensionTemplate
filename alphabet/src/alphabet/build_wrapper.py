@@ -2,18 +2,18 @@
 Build the project's out-of-line CFFI wrapper against discovered C components.
 
 The builder assumes a repository layout in which C components live under
-``<repo>/src`` and built artifacts are staged under ``<repo>/out``. Each
-wrapper-enabled C component is identified by a ``<name>_api.h`` header and must
-also provide matching ``<name>.h`` and ``<name>.c`` files.
+`<repo>/src` and built artifacts are staged under `<repo>/out`. Each
+wrapper-enabled C component is identified by a `<name>_api.h` header and must
+also provide matching `<name>.h` and `<name>.c` files.
 
 For each discovered component, the generated CFFI wrapper:
 
-* consumes declarations from ``<name>_api.h`` via :func:`load_cdef_header`;
-* includes ``<name>.h`` in the generated C source;
-* defines ``<NAME>_TEST`` and ``<NAME>_USE_LIB`` while compiling the wrapper;
-* links against discovered import libraries and any explicitly supplied
-  libraries; and
-* copies runtime binaries from ``out/bin`` beside the built Python extension.
+* consumes declarations from `<name>_api.h` via :func:`load_cdef_header`;
+* includes `<name>.h` in the generated C source;
+* defines `<NAME>_TEST` and `<NAME>_USE_LIB` while compiling the wrapper;
+* links against the staged shared library on Linux or the discovered
+  import libraries on Windows; and
+* copies runtime binaries beside the built Python extension.
 
 The builder targets CFFI out-of-line API mode with dynamic linking to
 pre-built C libraries.
@@ -23,7 +23,7 @@ https://chatgpt.com/c/6a7813fc-5d80-83eb-a476-70760939b048
 
 import platform
 import sys
-import os
+import subprocess
 import re
 from pathlib import Path
 import shutil
@@ -61,7 +61,7 @@ class Config:
             Directory containing this builder module and the generated CFFI
             extension.
         program_name:
-            Upper-case name of ``prefix``.
+            Upper-case name of `prefix`.
         wrapper_name:
             Python extension module name passed to :meth:`FFI.set_source`.
         repo_root:
@@ -140,17 +140,17 @@ class Config:
     def discover_wrapper_components(self) -> None:
         """Discover and validate C components eligible for the CFFI wrapper.
 
-        Component discovery is driven by files matching ``*_api.h`` under
+        Component discovery is driven by files matching `*_api.h` under
         :attr:`c_src`. For each discovered component name, this method requires
         all of the following files to exist:
 
-        * ``<name>.c``
-        * ``<name>.h``
-        * ``<name>_api.h``
+        * `<name>.c`
+        * `<name>.h`
+        * `<name>_api.h`
 
-        The top-level ``<name>.h`` header must additionally contain the
-        component test macro ``<NAME>_TEST`` and at least one preprocessor
-        definition of ``<NAME>_TEST_API``.
+        The top-level `<name>.h` header must additionally contain the
+        component test macro `<NAME>_TEST` and at least one preprocessor
+        definition of `<NAME>_TEST_API`.
 
         Validation is performed for all discovered components before
         :attr:`wrapper_c_components` is updated. This prevents a failed
@@ -222,25 +222,25 @@ class Config:
         Each discovered C component contributes two automatically generated
         macros:
 
-        * ``<NAME>_TEST``
-        * ``<NAME>_USE_LIB``
+        * `<NAME>_TEST`
+        * `<NAME>_USE_LIB`
 
         Additional macros are appended after validation.
 
         Args:
             *extra_c_macros:
-                Additional two-item ``(name, value)`` macro tuples. ``name``
-                must be a non-empty string. ``value`` must be either a string
-                or ``None``.
+                Additional two-item `(name, value)` macro tuples. `name`
+                must be a non-empty string. `value` must be either a string
+                or `None`.
 
         Returns:
-            Macro tuples suitable for the ``define_macros`` argument of
+            Macro tuples suitable for the `define_macros` argument of
             :meth:`FFI.set_source`.
 
         Raises:
             TypeError:
                 If a macro name is not a string or a macro value is neither a
-                string nor ``None``.
+                string nor `None`.
             ValueError:
                 If a macro tuple does not contain exactly two items or if its
                 name is empty.
@@ -275,11 +275,12 @@ class Config:
     def get_libraries(self, *extra_libraries: str) -> list[str]:
         """Return library names to link into the generated wrapper.
 
-        If :attr:`repo_libimport` exists, all ``*.lib`` files in that directory
-        are discovered in deterministic filename order and added using their
-        stem names. Explicitly supplied libraries are then appended.
+        On Linux, link the exact runtime filename staged by :meth:`copy_bin`.
+        On Windows, all `*.lib` files in :attr:`repo_libimport` are discovered
+        in deterministic filename order and added using their stem names.
+        Explicitly supplied libraries are then appended.
 
-        A trailing ``.lib`` suffix on an explicit library name is stripped
+        A trailing `.lib` suffix on an explicit library name is stripped
         case-insensitively because CFFI/distutils expects logical library names
         rather than Windows import-library filenames.
 
@@ -288,7 +289,7 @@ class Config:
                 Additional logical library names.
 
         Returns:
-            Library names suitable for the ``libraries`` argument of
+            Library names suitable for the `libraries` argument of
             :meth:`FFI.set_source`.
 
         Raises:
@@ -299,7 +300,10 @@ class Config:
 
         import_lib_dir = self.repo_libimport
 
-        if import_lib_dir.is_dir():
+        if sys.platform == "linux":
+            # GNU ld accepts -l:filename without a separate linker symlink.
+            libraries.append(":libsqlite3.so.0")
+        elif import_lib_dir.is_dir():
             libraries.extend(
                 path.stem for path in sorted(import_lib_dir.glob("*.lib"))
             )
@@ -327,7 +331,7 @@ class Config:
                 Additional library directories. Empty values are ignored.
 
         Returns:
-            Directory paths as strings suitable for the ``library_dirs``
+            Directory paths as strings suitable for the `library_dirs`
             argument of :meth:`FFI.set_source`.
 
         Raises:
@@ -356,16 +360,16 @@ class Config:
         return library_dirs
 
     def get_c_includes(self, *extra_c_includes: str) -> str:
-        """Generate the C ``#include`` block used by ``FFI.set_source()``.
+        """Generate the C `#include` block used by `FFI.set_source()`.
 
         Each discovered wrapper component contributes an include directive for
-        its top-level ``<name>.h`` header. Additional header names are validated
+        its top-level `<name>.h` header. Additional header names are validated
         and appended afterward.
 
         Args:
             *extra_c_includes:
                 Additional C header names. Each value must be a string ending
-                in ``.h``.
+                in `.h`.
 
         Returns:
             A newline-delimited C source fragment ending with a trailing
@@ -375,7 +379,7 @@ class Config:
             TypeError:
                 If an extra include is not a string.
             ValueError:
-                If an extra include does not end in ``.h``.
+                If an extra include does not end in `.h`.
         """
         includes = [
             f'#include "{name}.h"'
@@ -401,16 +405,16 @@ class Config:
     def get_include_dirs(self, *extra_include_dirs: str | Path) -> list[str]:
         """Return validated C header search directories.
 
-        The package directory is always included first. :attr:`repo_inc` is
-        included when it exists. Explicit include directories are validated and
-        appended in caller-supplied order.
+        Search the package and component source directories before staged
+        SQLite headers so the compiler and CFFI read the same catalogue.
+        Explicit include directories follow in caller-supplied order.
 
         Args:
             *extra_include_dirs:
                 Additional include directories.
 
         Returns:
-            Directory paths as strings suitable for the ``include_dirs``
+            Directory paths as strings suitable for the `include_dirs`
             argument of :meth:`FFI.set_source`.
 
         Raises:
@@ -418,7 +422,7 @@ class Config:
                 If an explicit include directory does not exist or is not a
                 directory.
         """
-        include_dirs = [str(self.prefix)]
+        include_dirs = [str(self.prefix), str(self.c_src)]
 
         if self.repo_inc.is_dir():
             include_dirs.append(str(self.repo_inc))
@@ -434,9 +438,9 @@ class Config:
         return include_dirs
 
     def get_cdef(self, extra_c_snippet: str | None = None) -> str:
-        """Assemble declarations passed to ``FFI.cdef()``.
+        """Assemble declarations passed to `FFI.cdef()`.
 
-        The ``<name>_api.h`` header for every discovered wrapper component is
+        The `<name>_api.h` header for every discovered wrapper component is
         loaded and transformed by :func:`load_cdef_header`. The resulting
         declaration blocks are joined with one blank line between components.
 
@@ -461,12 +465,26 @@ class Config:
     def copy_bin(self) -> None:
         """Copy staged runtime binaries into the wrapper package directory.
 
-        The contents of :attr:`repo_bin` are copied directly into
+        On Linux, stage the SQLite test library under its runtime name.
+        On Windows, the contents of :attr:`repo_bin` are copied directly into
         :attr:`prefix`. Existing files are overwritten and existing
         subdirectories are merged.
 
-        If :attr:`repo_bin` does not exist, the method performs no action.
+        A missing Windows binary directory is ignored.
         """
+        if sys.platform == "linux":
+            directories = (self.repo_libimport.parent, self.repo_bin, self.repo_libimport)
+            for directory in directories:
+                for name in ("libsqlite3.so.0", "libsqlite3.so"):
+                    source = directory / name
+                    if source.is_file():
+                        shutil.copy2(source, self.prefix / "libsqlite3.so.0")
+                        return
+            raise FileNotFoundError(
+                f"Missing SQLite test library under {self.repo_root / 'out'}: "
+                "expected libsqlite3.so.0 or libsqlite3.so"
+            )
+
         if not self.repo_bin.is_dir():
             return
 
@@ -480,12 +498,12 @@ class Config:
 
 
 def load_cdef_header(path: str | Path) -> str:
-    """Load a dual-use C API header and normalize it for ``FFI.cdef()``.
+    """Load a dual-use C API header and normalize it for `FFI.cdef()`.
 
     The transformation removes the supported preprocessor directives that are
     meaningful to a C compiler but invalid or unnecessary in CFFI declarations.
-    Component ``*_TEST_DATA_API`` declaration markers are converted to
-    ``extern`` and generic ``*_API`` markers are removed.
+    Component `*_TEST_DATA_API` declaration markers are converted to
+    `extern` and generic `*_API` markers are removed.
 
     Args:
         path:
@@ -531,7 +549,7 @@ def main() -> int:
     """Discover components, build the CFFI wrapper, and stage runtime binaries.
 
     Returns:
-        Process exit status. ``0`` indicates successful wrapper generation and
+        Process exit status. `0` indicates successful wrapper generation and
         runtime binary staging.
 
     Raises:
@@ -557,11 +575,34 @@ def main() -> int:
         extra_link_args=config.extra_link_args,
     )
 
+    # Linux links the same file the loader will find beside the wrapper.
+    if sys.platform == "linux":
+        config.copy_bin()
+
     ffibuilder.compile(
         tmpdir=str(config.prefix),
         verbose=True,
     )
-    config.copy_bin()
+    if sys.platform != "linux":
+        config.copy_bin()
+
+    # Linking can succeed with unresolved symbols. Verify in a fresh process.
+    check = f"from {config.wrapper_name} import ffi, lib"
+    if sys.platform == "linux":
+        # A different SQLite on the loader path can mask missing exports.
+        check += (
+            "\nimport ctypes, os"
+            "\ntry:"
+            "\n    ctypes.CDLL('./libsqlite3.so.0', mode=os.RTLD_NOLOAD)"
+            "\nexcept OSError:"
+            "\n    raise ImportError('Expected the staged libsqlite3.so.0') from None"
+        )
+
+    subprocess.run(
+        [sys.executable, "-c", check],
+        cwd=config.prefix,
+        check=True,
+    )
 
     return 0
 
