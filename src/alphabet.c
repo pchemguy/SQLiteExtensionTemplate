@@ -133,7 +133,8 @@ static void alphabetStringFunc(
     }
 
     zAlphabet = ab_alphabet_select(zLanguage);
-    if (zAlphabet == 0 || *zAlphabet == 0) {
+    if (zAlphabet == 0 || *zAlphabet == 0 ||
+        strlen(zLanguage) != (size_t)sqlite3_value_bytes(argv[0])) {
         sqlite3_result_error(
             context,
             "alpha_string() language must be en, English, ru, or Russian",

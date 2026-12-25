@@ -46,13 +46,13 @@ call pyenv\Anaconda.bat
 call pyenv\conda_far.bat /batch
 ```
 
-The bootstrap creates `pyenv\Anaconda` and reuses it when its `python.exe` exists. The launcher calls its sibling `pyenv\msbuild.bat` **before** Conda activation and sets `DISTUTILS_USE_SDK=1` after successful MSVC verification. Set SQLite build switches after activation.
+The bootstrap creates `pyenv\Anaconda` and reuses it when its `python.exe` exists. Before activation, `pyenv\msbuild.bat` checks the local MSYS linker independently of `conda_far.bat`. Without the launcher’s `__CONDA_PREFIX` marker, a dormant conflict produces a warning. With the marker, a path mismatch stops the build before any rename. The launcher calls the helper once before activation and sets `DISTUTILS_USE_SDK=1` for setuptools after successful verification. Set SQLite build switches after activation. [Linker checks and recovery](sqlite_msbuild.md#environment-and-tool-checks)
 
 ### Choose a test build
 
 Choose **one** of the two configurations below for this checkout. Both export the Alphabet and CTD C APIs and register Alphabet’s SQL function and virtual tables.
 
-**Building local changes.** The project hooks fetch missing C sources and headers from this repository’s `main` branch, then reuse the files in `out\cache\SQLiteExtensionTemplate\src`. For local edits or a checkout at a different revision, seed the cache from that checkout before compiling. When rebuilding edited sources within the **same configuration**, start with a fresh `out\build` so NMAKE regenerates the amalgamation. [Commands for local source edits](sqlite_msbuild.md#building-local-source-edits)
+**Building local changes.** The hooks take both components directly from the checkout's `src\` directory. If a file is missing, staging stops. Hooks copied into a separate harness without `src\` retain the download cache. When rebuilding edited sources within the **same configuration**, start with a fresh `out\build` so NMAKE regenerates the amalgamation. [Local and standalone sources](sqlite_msbuild.md#building-local-source-edits)
 
 #### Full suite: SQL and C API tests
 
@@ -103,7 +103,7 @@ Both documented builds should return `1` for `dispatcher`. A `0` means the runni
 
 On Windows, Conda Python’s standard-library `sqlite3` module normally loads `Library\bin\sqlite3.dll` from the environment. A fresh Python process can use the template’s DLL without rebuilding Python, provided the MSVC target matches the interpreter’s architecture and the SQLite build preserves the binary interface expected by Python’s `_sqlite3` module. The upstream [MSVC guide to custom SQLite in Conda Python](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/MSVC/README.md#use-and-test-custom-sqlite-from-conda-python) covers runtime compatibility and dependencies.
 
-On Linux, the corresponding runtime is `lib/libsqlite3.so.0` under the Conda prefix. The upstream [GCC workflow](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/GCC/README.md#use-the-build-from-conda-python) uses a [Bash wrapper](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/GCC/sqlite_build_conda.sh) to install and verify SQLite in its own `out/conda` environment by default. Its shipped presets do not build Alphabet or CTD; this template supplies Windows build hooks.
+On Linux, the corresponding runtime is `lib/libsqlite3.so.0` under the Conda prefix. The upstream [GCC workflow](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/GCC/README.md#use-the-build-from-conda-python) uses a [Bash wrapper](https://github.com/pchemguy/SQLite-ICU-MinGW/blob/master/Current/GCC/sqlite_build_conda.sh) to install and verify SQLite in its own `out/conda` environment by default. Its shipped presets omit Alphabet and CTD. The [GCC integration hooks](tests/gcc/) use the local template sources and can run with the existing interpreter.
 
 ### Select the SQLite DLL used by pytest
 
@@ -157,7 +157,11 @@ Use the same Python and an active MSVC environment. The SQLite harness collects 
 python alphabet\src\alphabet\build_wrapper.py
 ```
 
-The builder discovers each `src\*_api.h` with its matching `.c` and `.h`. In CFFI’s out-of-line API mode, the builder reads the catalogue for `ffi.cdef()` and the C compiler checks the generated wrapper against the component headers in `src\`. The builder compiles a single **`_cffi_wrapper`** with `<NAME>_TEST` and `<NAME>_USE_LIB` and links it against the import libraries in `out\lib\import`; the C implementation stays in `sqlite3.dll`. It writes the wrapper under `alphabet\src\alphabet` and copies the contents of `out\bin` beside it. The builder checks that a fresh Python process can import the result. The pytest fixtures import that prebuilt module and expose its `ffi` and `lib` objects. [Wrapper builder](alphabet/src/alphabet/build_wrapper.py) · [Fixtures](alphabet/tests/conftest.py)
+The [builder](alphabet/src/alphabet/build_wrapper.py) discovers each `src\*_api.h` with its matching `.c` and `.h`. In CFFI’s out-of-line API mode, the builder reads the catalogue for `ffi.cdef()` and the compiler checks the generated C against the component headers in `src\`. Alphabet requires both `sqlite3.h` and `sqlite3ext.h` in `out\include`. A CTD-only source tree needs neither. On Windows the builder requires `out\lib\import\sqlite3.lib` and `out\bin\sqlite3.dll`. It compiles a single **`_cffi_wrapper`** with `<NAME>_TEST` and `<NAME>_USE_LIB` and links it against the import libraries. The C implementation stays in `sqlite3.dll`.
+
+The builder stages the runtime and compiles in a fresh temporary directory. A new Python process imports the exact extension file and verifies its runtime. Only then does the builder replace the package files in `alphabet\src\alphabet`, including a `.json` record beside the extension with SHA-256 digests of both binaries. A failed build leaves the working package in place. If installation fails, the builder restores the previous files.
+
+Before C API tests start, the [pytest fixtures](alphabet/tests/conftest.py) verify the wrapper and the runtime supplying its symbols. When SQL tests are selected too, they also verify the library supplying Python’s `sqlite3`. A byte-identical Conda copy is valid. A mismatch stops the run once with the expected and observed paths. Correct the library selection before starting Python again. With an interpreter that embeds SQLite, run the SQL and C API selections separately. SQL-only tests require no wrapper or CFFI installation.
 
 To run the C API tests for both modules, use the following subset.
 
@@ -187,7 +191,7 @@ Running `pytest` without arguments from the repository root uses `pyproject.toml
 
 For a staged SQL run, copy `alphabet\pytest.ini` and the complete `alphabet\tests\` directory. Use the Python environment with the Alphabet SQLite build and select the [SQL test modules](#run-sql-tests-with-the-active-python).
 
-For the full suite, also copy `alphabet\src\alphabet\`, including `__init__.py`, the wrapper built for that Python, and its runtime binaries. The C API fixture checks that Python found the package in this staged directory before importing `alphabet._cffi_wrapper`.
+For the full suite, also copy `alphabet\src\alphabet\`, including `__init__.py`, `_runtime.py`, the wrapper built for that Python, its adjacent `.json` record and its runtime binaries. The C API fixture verifies the local package and native dependencies before running the tests.
 
 To run the full staged suite from another directory, pass both the configuration and the tests directory.
 
@@ -213,13 +217,30 @@ The [original callback test](https://github.com/pchemguy/CFFI_Pytest_C_Testing/b
 
 ### Check the build hooks
 
-From the repository root, run [the hook tests](tests/test_build_hooks.py) explicitly. The default pytest configuration selects `alphabet/tests`.
+The default pytest configuration selects `alphabet/tests`. After building the wrapper and selecting the matching SQLite runtime, run both test directories explicitly for full verification.
 
 ```cmd
-python -m pytest -rs tests\test_build_hooks.py
+python -m pytest -rs alphabet/tests tests
 ```
 
-The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They check that bundling preserves the staged Alphabet and CTD headers and that a second hook cannot claim a dependency’s public header in either registration order. On Windows, the suite also runs both batch hooks with a temporary source cache. For the three opt-in MSVC builds, see [the native hook checks](sqlite_msbuild.md#project-hooks-and-sql-registration).
+Run `python -m pytest -rs tests` for the infrastructure checks alone. The portable tests use `out\build\jimsh0.exe` when available and otherwise look for `tclsh` on `PATH`. They cover staged header preservation, source ownership conflicts and decorated export names. Windows tests exercise the batch hooks and linker checks. Linux tests compile CTD with hidden visibility and check all four library filename and SONAME pairs.
+
+### Native integration checks
+
+The [native tests](tests/test_build_hooks.py) build in temporary directories using the same `out/cache/sqlite.zip` source-tree snapshot and the local C sources. They cover the preset, stock plus project extensions, CTD alone and production. Test builds compile the real wrapper and exercise SQL where enabled, C helpers, constants, mutable globals and callbacks. The tests also check the loaded runtime in new processes. Use `-s` to see the toolchain, switches and SQLite source ID, and `-rs` to see skipped cases.
+
+On Windows, use a matching MSVC developer prompt and a space-free temporary path. Cache `out\cache\zlib.tar.gz` as well for the stock case. [MSVC test details](sqlite_msbuild.md#project-hooks-and-sql-registration)
+
+```cmd
+set "SQLITE_TEST_PLAIN_BUILD=1"
+python -m pytest -rs -s tests\test_build_hooks.py
+```
+
+On Linux, use a Python interpreter linked to shared SQLite, GCC, the Python development headers and the [GCC harness prerequisites](https://github.com/pchemguy/SQLite-ICU-MinGW/tree/master/Current/GCC), including zlib for stock extensions. Point `SQLITE_GCC_HARNESS` at an existing checkout. The tests copy the driver, tools and two [local hooks](tests/gcc/) into each build directory. They leave the checkout and Python installation untouched.
+
+```bash
+SQLITE_GCC_HARNESS=/path/to/SQLite-ICU-MinGW/Current/GCC python -m pytest -rs -s tests/test_build_hooks.py -k native_gcc
+```
 
 ## The Alphabet SQL interface
 
@@ -227,7 +248,7 @@ The portable tests use `out\build\jimsh0.exe` when available and otherwise look 
 alpha_string(language [, start [, length]])
 ```
 
-`'en'` and `'English'` select the 52-character Latin alphabet. `'ru'` and `'Russian'` select the 66-character Russian alphabet including Ё and ё. Names are case-insensitive, and each alphabet lists uppercase letters before lowercase letters. `start` is a zero-based Unicode code-point index. Negative indices count from the end, and a start at the end returns an empty string. `length` is a nonnegative integer capped at the number of remaining code points. A NULL in any supplied argument returns NULL. Invalid types, unknown languages and out-of-range indices raise SQL errors.
+`'en'` and `'English'` select the 52-character Latin alphabet. `'ru'` and `'Russian'` select the 66-character Russian alphabet including Ё and ё. Names are case-insensitive, and each alphabet lists uppercase letters before lowercase letters. `start` is a zero-based Unicode code-point index. Negative indices count from the end, and a start at the end returns an empty string. `length` is a nonnegative integer capped at the number of remaining code points. A NULL in any supplied argument returns NULL. Invalid types, unknown languages and out-of-range indices raise SQL errors. Both `alpha_string()` and `letters()` reject embedded or trailing NULs in a language name. The C helper retains its NUL-terminated string contract.
 
 ```sql
 SELECT alpha_string('English', 0, 3);  -- ABC

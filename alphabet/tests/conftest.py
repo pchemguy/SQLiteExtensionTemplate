@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Callable, Iterator
-from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 from types import ModuleType
@@ -13,18 +12,40 @@ import pytest
 from .cffi_types import CffiValue
 
 
-@pytest.fixture(scope="session")
-def wrapper_module() -> ModuleType:
-    """Load the CFFI wrapper from the same checkout or stage as these tests."""
+_wrapper = pytest.StashKey[ModuleType]()
+
+
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """Check one process once, after deselection and before any C tests run."""
+    if session.config.option.collectonly:
+        return
+    fixtures = {name for item in session.items for name in getattr(item, "fixturenames", ())}
+    if "wrapper_module" not in fixtures:
+        return
+
     package_dir = Path(__file__).resolve().parents[1] / "src" / "alphabet"
     package = find_spec("alphabet")
-    if (
-        package is None
-        or package.origin is None
-        or Path(package.origin).resolve().parent != package_dir.resolve()
-    ):
-        pytest.fail(f"C API tests require the local Alphabet package at {package_dir}")
-    return import_module("alphabet._cffi_wrapper")
+    if not package or not package.origin or Path(package.origin).resolve().parent != package_dir:
+        raise pytest.UsageError(f"C API tests require the local Alphabet package at {package_dir}")
+    from alphabet._runtime import checked_wrapper
+
+    spec = find_spec("alphabet._cffi_wrapper")
+    if not spec or not spec.origin or Path(spec.origin).resolve().parent != package_dir:
+        raise pytest.UsageError(f"Build the local CFFI wrapper in {package_dir} first")
+    try:
+        session.stash[_wrapper] = checked_wrapper(
+            Path(spec.origin), check_sql=bool({"db", "connection"} & fixtures)
+        )
+    except (ImportError, OSError, RuntimeError, ValueError, KeyError) as exc:
+        raise pytest.UsageError(
+            f"Native build verification failed: {exc}\n"
+            "Rebuild with build_wrapper.py and start pytest with the matching SQLite library."
+        ) from exc
+
+
+@pytest.fixture(scope="session")
+def wrapper_module(request: pytest.FixtureRequest) -> ModuleType:
+    return request.session.stash[_wrapper]
 
 
 @pytest.fixture

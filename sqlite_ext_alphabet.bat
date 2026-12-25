@@ -20,7 +20,14 @@ if "%SQLITE_ENABLE_ALPHABET%"=="0" (
     exit /b 0
 )
 
-call :ALPHABET_DOWNLOAD || exit /b !ERRORLEVEL!
+rem A template checkout uses one complete local component, including both headers.
+if exist "%~dp0src\" (
+    set "ALPHABET_SRC=%~dp0src"
+) else (
+    set "ALPHABET_SRC=%CACHEDIR%\SQLiteExtensionTemplate\src"
+    call :ALPHABET_DOWNLOAD || exit /b !ERRORLEVEL!
+)
+
 call :EXTRA_SRC_THIRD   || exit /b !ERRORLEVEL!
 
 echo:
@@ -75,9 +82,9 @@ endlocal & exit /b 0
 set "SECTION=EXTRA_SRC_THIRD"
 
 call "%TOOLDIR%\stage_sources.bat" "%~nx0" ^
-    ALPHABET "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.c" ^
-    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet.h" ^
-    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\alphabet_api.h"
+    ALPHABET "%ALPHABET_SRC%\alphabet.c" ^
+    --header "%ALPHABET_SRC%\alphabet.h" ^
+    --header "%ALPHABET_SRC%\alphabet_api.h"
 if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
 
 if "%USE_TEST%"=="1" (

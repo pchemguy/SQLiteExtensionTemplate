@@ -27,7 +27,7 @@ import subprocess
 import re
 from pathlib import Path
 import shutil
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 
 from cffi import FFI
 
@@ -59,8 +59,7 @@ class Config:
 
     Attributes:
         prefix:
-            Directory containing this builder module and the generated CFFI
-            extension.
+            Package directory, redirected to the candidate during compilation.
         program_name:
             Upper-case name of `prefix`.
         wrapper_name:
@@ -300,6 +299,8 @@ class Config:
         libraries: list[str] = []
 
         import_lib_dir = self.repo_libimport
+        if sys.platform == "win32":
+            require_file(import_lib_dir / "sqlite3.lib")
 
         if sys.platform == "linux":
             # GNU ld accepts -l:filename for the staged copy.
@@ -322,8 +323,8 @@ class Config:
     def get_library_dirs(self, *extra_library_dirs: str | Path) -> list[str]:
         """Return validated library search directories for the linker.
 
-        The package directory is always included first so copied runtime/link
-        artifacts beside the wrapper remain discoverable where supported.
+        The candidate directory comes first so the linker can find the
+        staged Linux runtime without searching the old package.
         :attr:`repo_libimport` is included when it exists. Explicit directories
         are validated and appended in caller-supplied order.
 
@@ -406,7 +407,7 @@ class Config:
     def get_include_dirs(self, *extra_include_dirs: str | Path) -> list[str]:
         """Return validated C header search directories.
 
-        Search the package and component source directories before staged
+        Search the component source directory before staged
         SQLite headers so the compiler and CFFI read the same catalogue.
         Explicit include directories follow in caller-supplied order.
 
@@ -423,7 +424,10 @@ class Config:
                 If an explicit include directory does not exist or is not a
                 directory.
         """
-        include_dirs = [str(self.prefix), str(self.c_src)]
+        include_dirs = [str(self.c_src)]
+        if "alphabet" in self.wrapper_c_components:
+            for header in ("sqlite3.h", "sqlite3ext.h"):
+                require_file(self.repo_inc / header)
 
         if self.repo_inc.is_dir():
             include_dirs.append(str(self.repo_inc))
@@ -476,22 +480,14 @@ class Config:
             alias.replace(self.prefix / alias.name)
 
     def copy_bin(self) -> None:
-        """Copy staged runtime binaries into the wrapper package directory.
-
-        On Linux, stage the SQLite test library as `libsqlite3.so.0` with
-        a relative `libsqlite3.so` symlink for unversioned SONAMEs.
-        On Windows, the contents of :attr:`repo_bin` are copied directly into
-        :attr:`prefix`. Existing files are overwritten and existing
-        subdirectories are merged.
-
-        A missing Windows binary directory is ignored.
-        """
+        """Stage SQLite and its runtime dependencies in the candidate directory."""
         if sys.platform == "linux":
             directories = (self.repo_libimport.parent, self.repo_bin, self.repo_libimport)
             for directory in directories:
                 for name in ("libsqlite3.so.0", "libsqlite3.so"):
                     source = directory / name
                     if source.is_file():
+                        require_file(source)
                         self._stage_linux_sqlite(source)
                         return
             raise FileNotFoundError(
@@ -499,16 +495,42 @@ class Config:
                 "expected libsqlite3.so.0 or libsqlite3.so"
             )
 
-        if not self.repo_bin.is_dir():
-            return
-
+        if sys.platform != "win32":
+            raise RuntimeError(f"Unsupported SQLite test platform: {sys.platform}")
+        require_file(self.repo_bin / "sqlite3.dll")
         for source in self.repo_bin.iterdir():
-            destination = self.prefix / source.name
+            if source.suffix.lower() in (".dll", ".exe"):
+                require_file(source)
+                shutil.copy2(source, self.prefix / source.name)
 
-            if source.is_dir():
-                shutil.copytree(source, destination, dirs_exist_ok=True)
-            else:
-                shutil.copy2(source, destination)
+
+def require_file(path: Path) -> None:
+    if not path.is_file() or not path.stat().st_size:
+        raise FileNotFoundError(f"Missing or empty build input: {path}")
+
+
+def publish(candidate: Path, package: Path) -> None:
+    """Move verified files into place, retaining old files until all moves succeed."""
+    backup = Path(mkdtemp(prefix=".cffi-backup-", dir=package))
+    saved = []
+    installed = []
+    try:
+        for source in sorted(candidate.iterdir()):
+            target = package / source.name
+            if target.is_symlink() or target.is_file():
+                saved.append(target.replace(backup / source.name))
+            installed.append(source.replace(target))
+    except BaseException:
+        try:
+            for path in reversed(installed):
+                path.unlink()
+            for path in reversed(saved):
+                path.replace(package / path.name)
+        except OSError as error:
+            raise RuntimeError(f"Cannot restore package. Backups retained at {backup}") from error
+        backup.rmdir()
+        raise
+    shutil.rmtree(backup)
 
 
 def load_cdef_header(path: str | Path) -> str:
@@ -574,50 +596,40 @@ def main() -> int:
     config = Config()
     config.discover_wrapper_components()
 
-    ffibuilder = FFI()
-    ffibuilder.cdef(config.get_cdef())
-
-    ffibuilder.set_source(
-        config.wrapper_name,
-        config.get_c_includes(),
-        sources=[],
-        include_dirs=config.get_include_dirs(),
-        libraries=config.get_libraries(),
-        library_dirs=config.get_library_dirs(),
-        define_macros=config.get_c_macros(),
-        extra_compile_args=config.extra_compile_args,
-        extra_link_args=config.extra_link_args,
-    )
-
-    # Linux links the same file the loader will find beside the wrapper.
-    if sys.platform == "linux":
+    package = config.prefix
+    with TemporaryDirectory(prefix=".cffi-build-", dir=package) as temp:
+        work = Path(temp)
+        config.prefix = work / "candidate"
+        config.prefix.mkdir()
         config.copy_bin()
-
-    ffibuilder.compile(
-        tmpdir=str(config.prefix),
-        verbose=True,
-    )
-    if sys.platform != "linux":
-        config.copy_bin()
-
-    # Linking can succeed with unresolved symbols. Verify in a fresh process.
-    check = f"from {config.wrapper_name} import ffi, lib"
-    if sys.platform == "linux":
-        # A different SQLite on the loader path can mask missing exports.
-        check += (
-            "\nimport ctypes, os"
-            "\ntry:"
-            "\n    ctypes.CDLL('./libsqlite3.so.0', mode=os.RTLD_NOLOAD)"
-            "\nexcept OSError:"
-            "\n    raise ImportError('Expected the staged libsqlite3.so.0') from None"
+        ffibuilder = FFI()
+        ffibuilder.cdef(config.get_cdef())
+        ffibuilder.set_source(
+            config.wrapper_name,
+            config.get_c_includes(),
+            sources=[],
+            include_dirs=config.get_include_dirs(),
+            libraries=config.get_libraries(),
+            library_dirs=config.get_library_dirs(),
+            define_macros=config.get_c_macros(),
+            extra_compile_args=config.extra_compile_args,
+            extra_link_args=config.extra_link_args,
         )
-
-    subprocess.run(
-        [sys.executable, "-c", check],
-        cwd=config.prefix,
-        check=True,
-    )
-
+        compiled = Path(ffibuilder.compile(tmpdir=str(work), verbose=True)).resolve()
+        extension = compiled.replace(config.prefix / compiled.name)
+        runtime = config.prefix / ("sqlite3.dll" if sys.platform == "win32" else "libsqlite3.so.0")
+        symbol = "sqlite3_libversion"
+        if "ctd" in config.wrapper_c_components:
+            symbol = "ctd_add"
+        elif "alphabet" in config.wrapper_c_components:
+            symbol = "ab_utf8_length"
+        # The extension can link even with missing exports. Check the exact
+        # binary and its provider before touching any working package files.
+        subprocess.run(
+            [sys.executable, str(package / "_runtime.py"), str(extension), str(runtime), symbol],
+            cwd=config.prefix, check=True,
+        )
+        publish(config.prefix, package)
     return 0
 
 

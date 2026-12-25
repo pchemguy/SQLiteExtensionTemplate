@@ -18,13 +18,18 @@ echo:
 :: CTD exposes a standalone C API inside the amalgamation. It has no
 :: SQLite initializer or feature guard and runs whenever hooks are enabled.
 
-call :CTD_DOWNLOAD
-if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
+rem A template checkout uses one complete local component, including both headers.
+if exist "%~dp0src\" (
+    set "CTD_SRC=%~dp0src"
+) else (
+    set "CTD_SRC=%CACHEDIR%\SQLiteExtensionTemplate\src"
+    call :CTD_DOWNLOAD || exit /b !ERRORLEVEL!
+)
 
 call "%TOOLDIR%\stage_sources.bat" "%~nx0" ^
-    --plain "%CACHEDIR%\SQLiteExtensionTemplate\src\ctd.c" ^
-    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\ctd.h" ^
-    --header "%CACHEDIR%\SQLiteExtensionTemplate\src\ctd_api.h"
+    --plain "%CTD_SRC%\ctd.c" ^
+    --header "%CTD_SRC%\ctd.h" ^
+    --header "%CTD_SRC%\ctd_api.h"
 if not "%ERRORLEVEL%"=="0" exit /b %ERRORLEVEL%
 
 if "%USE_TEST%"=="1" set "OPT_XTRA=%OPT_XTRA% -DCTD_TEST -DCTD_BUILD_LIB"

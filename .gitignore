@@ -294,3 +294,10 @@ __marimo__/
 # Obsidian
 .obsidian
 .trash
+
+# Local SQLite build and CFFI verification
+/out/
+/alphabet/src/alphabet/.cffi-*/
+/alphabet/src/alphabet/_cffi_wrapper.c
+/alphabet/src/alphabet/_cffi_wrapper*.json
+/alphabet/src/alphabet/libsqlite3.so.0
